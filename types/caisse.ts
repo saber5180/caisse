@@ -91,6 +91,8 @@ export type BilletterieItem = CoinBreakdownItem;
 export interface BilletterieReport {
   items: CoinBreakdownItem[];
   srfMoins: number; // Retenues SRF-
+  pieceDepense?: number;
+  noteVersement?: string;
   ver: number; // Versements
   recetteTheorique: number;
 }
@@ -104,6 +106,8 @@ export interface BilletterieHistoryEntry {
   totalCoupures: number;
   srfPieces: number;
   srfMoins: number;
+  pieceDepense?: number;
+  noteVersement?: string;
   ver: number;
   ttPhysique: number;
   recetteTheorique: number;

@@ -118,6 +118,8 @@ export default function BilletterieHistoriquePage() {
           accountId: editingEntry.accountId,
           totalCoupures,
           srfMoins,
+          pieceDepense: editingEntry.pieceDepense || 0,
+          noteVersement: editingEntry.noteVersement || '',
           ver,
           recetteTheorique,
           notes: editNotes,
@@ -128,7 +130,8 @@ export default function BilletterieHistoriquePage() {
         setEditError(json.error || 'Modification impossible.');
         return;
       }
-      const ttPhysique = Math.round((totalCoupures + srfMoins + ver) * 1000) / 1000;
+      const pieceDepense = editingEntry.pieceDepense || 0;
+      const ttPhysique = Math.round((totalCoupures + srfMoins + pieceDepense + ver) * 1000) / 1000;
       const ecartReste = Math.round((ttPhysique - recetteTheorique) * 1000) / 1000;
       setHistory((prev) =>
         prev.map((item) =>
@@ -328,6 +331,18 @@ export default function BilletterieHistoriquePage() {
                   <div className="flex justify-between text-rose-700">
                     <span>SRF - (Retenues) :</span>
                     <span className="font-mono">-{formatMoney(printEntry.srfMoins)} TND</span>
+                  </div>
+                )}
+                {(printEntry.pieceDepense || 0) > 0 && (
+                  <div className="flex justify-between text-rose-700">
+                    <span>Pièce de dépense :</span>
+                    <span className="font-mono">-{formatMoney(printEntry.pieceDepense)} TND</span>
+                  </div>
+                )}
+                {printEntry.noteVersement?.trim() && (
+                  <div className="flex justify-between gap-3">
+                    <span>Note versement / banque :</span>
+                    <span className="text-right font-semibold">{printEntry.noteVersement}</span>
                   </div>
                 )}
                 {printEntry.ver > 0 && (
@@ -636,7 +651,7 @@ export default function BilletterieHistoriquePage() {
                                   </span>
                                 </div>
 
-                                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:flex-1 xl:max-w-2xl">
+                                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6 xl:flex-1">
                                   <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5">
                                     <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Clôture</p>
                                     <p className="font-mono text-xs sm:text-sm font-extrabold text-slate-900">
@@ -659,6 +674,18 @@ export default function BilletterieHistoriquePage() {
                                     <p className="text-[10px] font-semibold uppercase tracking-wide text-sky-700">Versements</p>
                                     <p className="font-mono text-xs sm:text-sm font-bold text-sky-800">
                                       {formatMoney(item.ver)}
+                                    </p>
+                                  </div>
+                                  <div className="rounded-lg border border-rose-200/70 bg-rose-50/60 px-2.5 py-1.5">
+                                    <p className="text-[10px] font-semibold uppercase tracking-wide text-rose-700">Pièce de dépense</p>
+                                    <p className="font-mono text-xs sm:text-sm font-bold text-rose-800">
+                                      {formatMoney(item.pieceDepense || 0)}
+                                    </p>
+                                  </div>
+                                  <div className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5">
+                                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Banque / note</p>
+                                    <p className="truncate text-xs font-semibold text-slate-800" title={item.noteVersement || ''}>
+                                      {item.noteVersement?.trim() || '—'}
                                     </p>
                                   </div>
                                 </div>
@@ -832,6 +859,22 @@ export default function BilletterieHistoriquePage() {
                       </span>
                       <strong className="num text-xs sm:text-sm text-indigo-900">
                         {formatMoney(selectedEntry.ver)} TND
+                      </strong>
+                    </div>
+                    <div className="bg-rose-50/70 p-2.5 sm:p-3 rounded-2xl border border-rose-200">
+                      <span className="text-[10px] text-rose-700 uppercase font-bold block">
+                        Pièce de dépense
+                      </span>
+                      <strong className="num text-xs sm:text-sm text-rose-900">
+                        {formatMoney(selectedEntry.pieceDepense || 0)} TND
+                      </strong>
+                    </div>
+                    <div className="bg-white p-2.5 sm:p-3 rounded-2xl border border-slate-200 sm:col-span-2">
+                      <span className="text-[10px] text-slate-500 uppercase font-bold block">
+                        Note versement / banque
+                      </span>
+                      <strong className="text-xs sm:text-sm text-slate-900">
+                        {selectedEntry.noteVersement?.trim() || '—'}
                       </strong>
                     </div>
                     <div className="bg-slate-900 text-white p-2.5 sm:p-3 rounded-xl">

@@ -79,13 +79,13 @@ export async function fetchTransactionsFromPool(
 
 export async function fetchHistoryFromPool(pool: Pool, accountId?: string): Promise<any[]> {
   const sql = accountId
-    ? `SELECT h.id, h.account_id, h.date_cloture, h.total_coupures, h.srf_pieces, h.srf_moins, h.ver, h.tt_physique, h.recette_theorique, h.ecart_reste, h.items, h.archived_transactions, h.caissier_nom, h.notes, h.created_at,
+    ? `SELECT h.id, h.account_id, h.date_cloture, h.total_coupures, h.srf_pieces, h.srf_moins, h.ver, h.piece_depense, h.note_versement, h.tt_physique, h.recette_theorique, h.ecart_reste, h.items, h.archived_transactions, h.caissier_nom, h.notes, h.created_at,
               a.caisse_code, a.display_name, a.username
        FROM caisse_billetterie_history h
        LEFT JOIN caisse_accounts a ON a.id = h.account_id
        WHERE h.account_id = $1
        ORDER BY h.date_cloture DESC`
-    : `SELECT h.id, h.account_id, h.date_cloture, h.total_coupures, h.srf_pieces, h.srf_moins, h.ver, h.tt_physique, h.recette_theorique, h.ecart_reste, h.items, h.archived_transactions, h.caissier_nom, h.notes, h.created_at,
+    : `SELECT h.id, h.account_id, h.date_cloture, h.total_coupures, h.srf_pieces, h.srf_moins, h.ver, h.piece_depense, h.note_versement, h.tt_physique, h.recette_theorique, h.ecart_reste, h.items, h.archived_transactions, h.caissier_nom, h.notes, h.created_at,
               a.caisse_code, a.display_name, a.username
        FROM caisse_billetterie_history h
        LEFT JOIN caisse_accounts a ON a.id = h.account_id

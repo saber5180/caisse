@@ -101,6 +101,8 @@ interface CaisseStore {
   // Billetterie
   billetterieItems: CoinBreakdownItem[];
   srfMoins: number;
+  pieceDepense: number;
+  noteVersement: string;
   ver: number;
   recettePhysiqueTheorique: number;
   cycleBordereaux: number;
@@ -156,6 +158,8 @@ interface CaisseStore {
   // Actions - Billetterie
   setBilletterieCount: (index: number, count: number) => void;
   setSrfMoins: (val: number) => void;
+  setPieceDepense: (val: number) => void;
+  setNoteVersement: (val: string) => void;
   setVer: (val: number) => void;
   setRecettePhysiqueTheorique: (val: number) => void;
 }
@@ -205,6 +209,8 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
     feedbackMessage: null,
     billetterieItems: DEFAULT_BILLETTERIE_ITEMS,
     srfMoins: 0,
+    pieceDepense: 0,
+    noteVersement: '',
     ver: 0,
     recettePhysiqueTheorique: 0,
     cycleBordereaux: 0,
@@ -338,6 +344,8 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
               cycleBordereaux: Number(cycleBordereaux) || 0,
               billetterieItems: rawBilletterie,
               srfMoins: billetterie?.srfMoins ?? 0,
+              pieceDepense: billetterie?.pieceDepense ?? 0,
+              noteVersement: billetterie?.noteVersement ?? '',
               ver: billetterie?.ver ?? 0,
               recettePhysiqueTheorique: billetterie?.recetteTheorique ?? 0,
               deskRows: deskState?.deskRows || DEFAULT_DESK_ROWS.map((row) => ({ ...row })),
@@ -374,6 +382,8 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
           billetterie: {
             items: get().billetterieItems,
             srfMoins: get().srfMoins,
+            pieceDepense: get().pieceDepense,
+            noteVersement: get().noteVersement,
             ver: get().ver,
             recetteTheorique: get().recettePhysiqueTheorique,
           },
@@ -449,6 +459,8 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
     // Billetterie
     billetterieItems: DEFAULT_BILLETTERIE_ITEMS,
     srfMoins: 0,
+    pieceDepense: 0,
+    noteVersement: '',
     ver: 0,
     recettePhysiqueTheorique: 0,
     cycleBordereaux: 0,
@@ -1349,6 +1361,16 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
       triggerDebouncedSync();
     },
 
+    setPieceDepense: (val) => {
+      set({ pieceDepense: Math.max(0, val) });
+      triggerDebouncedSync();
+    },
+
+    setNoteVersement: (val) => {
+      set({ noteVersement: val });
+      triggerDebouncedSync();
+    },
+
     setVer: (val) => {
       set({ ver: Math.max(0, val) });
       triggerDebouncedSync();
@@ -1375,6 +1397,8 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
         recettePhysiqueTheorique: 0,
         ver: 0,
         srfMoins: 0,
+        pieceDepense: 0,
+        noteVersement: '',
         cycleBordereaux: 0,
         feedbackMessage: {
           type: 'success',

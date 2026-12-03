@@ -329,7 +329,7 @@ export async function GET() {
 
     // 4. Fetch billetterie for this account
     const billRes = await targetPool.query(
-      'SELECT items, srf_moins, ver, recette_theorique FROM caisse_billetterie WHERE account_id = $1',
+      'SELECT items, srf_moins, ver, piece_depense, note_versement, recette_theorique FROM caisse_billetterie WHERE account_id = $1',
       [session.id]
     );
     let billetterie = null;
@@ -338,6 +338,8 @@ export async function GET() {
       billetterie = {
         items: b.items as BilletterieItem[],
         srfMoins: parseFloat(b.srf_moins) || 0,
+        pieceDepense: parseFloat(b.piece_depense) || 0,
+        noteVersement: b.note_versement || '',
         ver: parseFloat(b.ver) || 0,
         recetteTheorique: parseFloat(b.recette_theorique) || 0,
       };
@@ -622,12 +624,14 @@ export async function POST(req: NextRequest) {
     // 3. Save billetterie if present
     if (billetterie && Array.isArray(billetterie.items)) {
       await targetPool.query(
-        `INSERT INTO caisse_billetterie (account_id, items, srf_moins, ver, recette_theorique, updated_at)
-         VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
+        `INSERT INTO caisse_billetterie (account_id, items, srf_moins, ver, piece_depense, note_versement, recette_theorique, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)
          ON CONFLICT (account_id) DO UPDATE SET
            items = EXCLUDED.items,
            srf_moins = EXCLUDED.srf_moins,
            ver = EXCLUDED.ver,
+           piece_depense = EXCLUDED.piece_depense,
+           note_versement = EXCLUDED.note_versement,
            recette_theorique = EXCLUDED.recette_theorique,
            updated_at = CURRENT_TIMESTAMP`,
         [
@@ -635,6 +639,8 @@ export async function POST(req: NextRequest) {
           JSON.stringify(billetterie.items),
           billetterie.srfMoins || 0,
           billetterie.ver || 0,
+          billetterie.pieceDepense || 0,
+          billetterie.noteVersement || '',
           billetterie.recetteTheorique || 0,
         ]
       );

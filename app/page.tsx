@@ -16,7 +16,7 @@ import StatCard from '@/components/StatCard';
 import SheetModal from '@/components/SheetModal';
 import EmptyState from '@/components/EmptyState';
 import PrintReceiptModal, { ReceiptData } from '@/components/PrintReceiptModal';
-import { CashTransaction, Driver } from '@/types/caisse';
+import { BilletterieHistoryEntry, CashTransaction, Driver } from '@/types/caisse';
 import {
   IconAlert,
   IconArrowRight,
@@ -241,6 +241,22 @@ export default function DashboardPage() {
   const [journalCaisseFilter, setJournalCaisseFilter] = useState<'ALL' | 'CRNU' | 'CRSF' | 'CRTN'>(
     'ALL'
   );
+  const [closureRows, setClosureRows] = useState<BilletterieHistoryEntry[]>([]);
+  const [closureCaisse, setClosureCaisse] = useState<'ALL' | 'CRNU' | 'CRSF' | 'CRTN'>('ALL');
+
+  useEffect(() => {
+    if (!currentUser) return;
+    let cancelled = false;
+    fetch('/api/caisse/billetterie/history', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((json) => {
+        if (!cancelled && json.success) setClosureRows(Array.isArray(json.data) ? json.data : []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser, isSyncing]);
   const [journalSearch, setJournalSearch] = useState('');
 
   // Classification des chauffeurs selon les 4 statuts exigés (Spécification 2) :
@@ -1064,7 +1080,8 @@ export default function DashboardPage() {
       {/* =========================================================================
           PANORAMA ANALYTIQUE DE LA FLOTTE : JAUGE CIRCULAIRE + 4 CARTES KPI
       ========================================================================= */}
-      <section className="space-y-3">
+      <div className="mt-6 flex flex-col gap-6">
+      <section className="order-1 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
@@ -1246,7 +1263,7 @@ export default function DashboardPage() {
       {/* =========================================================================
           SUIVI GLOBAL DES CHAUFFEURS & RAPPROCHEMENT
       ========================================================================= */}
-      <div className="card overflow-hidden">
+      <div className="card order-3 overflow-hidden">
         <div className="card-header flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-sky-600 text-white shadow-2xs">
@@ -1651,8 +1668,7 @@ export default function DashboardPage() {
           - POUR SUPERVISEUR / ADMIN : HISTORIQUE DE CLÔTURE + JOURNAL DES CAISSES
           - POUR CAISSES NORMALES (CRNU, CRSF, CRTN) : MODULES OPÉRATIONNELS + REÇUS DE LA CAISSE
       ========================================================================= */}
-      {isSupervisorOrAdmin ? (
-        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="order-2 grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* Colonne 1 : Spécification 5 — Historique de Clôture (CRNU, CRSF, CRTN & Global) */}
           <div className="card flex flex-col justify-between overflow-hidden">
             <div>
@@ -1663,10 +1679,12 @@ export default function DashboardPage() {
                   </span>
                   <div>
                     <h3 className="card-title text-sm sm:text-base">
-                      Historique de Clôture (CRNU · CRSF · CRTN)
+                      Historique de Clôture
                     </h3>
                     <p className="text-[11px] text-slate-400">
-                      Totaux individuels par caisse et montant global cumulé
+                      {isSupervisorOrAdmin
+                        ? 'Clôtures jour par jour · CRNU, CRSF et CRTN'
+                        : `Clôtures jour par jour · ${currentUser?.caisseCode || 'ma caisse'}`}
                     </p>
                   </div>
                 </div>
@@ -1678,77 +1696,71 @@ export default function DashboardPage() {
                 </Link>
               </div>
 
-              <div className="p-5 space-y-4">
-                {/* Montant Global de Clôture */}
-                <div className="rounded-xl bg-slate-900 p-4 text-white">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Montant Global de Clôture (CRNU + CRSF + CRTN)
-                    </span>
-                    <span className="rounded bg-sky-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-sky-300">
-                      Cumul Global
-                    </span>
+              <div className="space-y-3 p-4">
+                {isSupervisorOrAdmin && (
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(['ALL', 'CRNU', 'CRSF', 'CRTN'] as const).map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => setClosureCaisse(code)}
+                        className={`py-1.5 text-xs font-bold ${
+                          closureCaisse === code
+                            ? 'bg-slate-900 text-white'
+                            : 'border border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        {code === 'ALL' ? 'Toutes' : code}
+                      </button>
+                    ))}
                   </div>
-                  <p className="mt-1.5 font-mono text-2xl font-extrabold text-white">
-                    {formatMoney(globalTotalCloture)}{' '}
-                    <span className="text-xs font-normal text-sky-400">TND</span>
-                  </p>
-                  <div className="mt-2.5 flex items-center gap-4 border-t border-white/10 pt-2.5 text-xs text-slate-300">
-                    <span>
-                      MT Espèce :{' '}
-                      <strong className="font-mono text-emerald-300">
-                        {formatMoney(globalTotalClotureEspece)} TND
-                      </strong>
-                    </span>
-                    <span>
-                      Versement :{' '}
-                      <strong className="font-mono text-sky-300">
-                        {formatMoney(globalTotalClotureVer)} TND
-                      </strong>
-                    </span>
-                  </div>
-                </div>
-
-                {/* Détail Individuel pour chaque Caisse : CRNU, CRSF et CRTN */}
-                <div className="space-y-2.5">
-                  {caissesSummary.map((c) => (
-                    <Link
-                      key={c.accountId}
-                      href={`/billetterie/historique?caisse=${c.caisseCode}`}
-                      className="group flex items-center justify-between rounded-2xl border border-slate-200/90 bg-slate-50/60 p-3.5 text-xs transition-all hover:border-indigo-300 hover:bg-white hover:shadow-sm"
-                    >
-                      <div className="flex items-center gap-3">
-                        <span
-                          className={`flex h-9 w-9 items-center justify-center rounded-xl font-mono text-xs font-black text-white ${
-                            c.caisseCode === 'CRNU'
-                              ? 'bg-indigo-600'
-                              : c.caisseCode === 'CRSF'
-                              ? 'bg-emerald-600'
-                              : 'bg-sky-600'
-                          }`}
-                        >
-                          {c.caisseCode}
-                        </span>
-                        <div>
-                          <p className="font-extrabold text-slate-900 text-sm">
-                            {c.displayName}
-                          </p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
-                            Esp: <strong className="font-mono text-emerald-700">{formatMoney(c.totalClotureEspece)}</strong> · Ver: <strong className="font-mono text-indigo-700">{formatMoney(c.totalClotureVersement)}</strong>
-                          </p>
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <span className="font-mono text-sm font-black text-slate-900 block">
-                          {formatMoney(c.totalCloture)} TND
-                        </span>
-                        <span className="text-[10.5px] font-semibold text-indigo-600 group-hover:underline">
-                          {c.nbClotures} clôture{c.nbClotures > 1 ? 's' : ''} · Voir détail →
-                        </span>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
+                )}
+                {(() => {
+                  const rows = closureRows
+                    .filter((row) => {
+                      if (!isSupervisorOrAdmin || closureCaisse === 'ALL') return true;
+                      return String(row.caisseCode || '').toUpperCase() === closureCaisse;
+                    })
+                    .slice(0, 20);
+                  if (rows.length === 0) {
+                    return (
+                      <p className="py-8 text-center text-xs font-medium text-slate-400">
+                        Aucune clôture enregistrée.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto border border-slate-200">
+                      {rows.map((row) => {
+                        const code = String(row.caisseCode || '').toUpperCase();
+                        return (
+                          <div key={`${row.accountId}-${row.id}`} className="px-3 py-2.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                                  {code || 'CAISSE'}
+                                </span>
+                                <span className="font-semibold text-slate-900">
+                                  {row.isOpenDay
+                                    ? 'Journée en cours'
+                                    : new Date(row.dateCloture).toLocaleDateString('fr-FR')}
+                                </span>
+                              </div>
+                              <span className="font-mono font-bold text-slate-900">
+                                {formatMoney(row.ttPhysique)} TND
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-slate-500">
+                              Espèces {formatMoney(row.totalCoupures)} · Versements {formatMoney(row.ver)} · Pièce{' '}
+                              {formatMoney(row.pieceDepense || 0)}
+                              {row.noteVersement?.trim() ? ` · ${row.noteVersement}` : ''}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -1790,6 +1802,7 @@ export default function DashboardPage() {
 
               {/* Filtre par Caisse & Recherche Rapide */}
               <div className="border-b border-slate-100 bg-slate-50/70 p-3.5 space-y-2.5">
+                {isSupervisorOrAdmin && (
                 <div className="grid grid-cols-4 gap-1.5">
                   {(['ALL', 'CRNU', 'CRSF', 'CRTN'] as const).map((code) => (
                     <button
@@ -1806,6 +1819,7 @@ export default function DashboardPage() {
                     </button>
                   ))}
                 </div>
+                )}
 
                 <div className="relative">
                   <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -1884,9 +1898,8 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
-      ) : (
-        /* VUE CAISSE NORMALE (CRNU, CRSF ou CRTN) */
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      {!isSupervisorOrAdmin && (
+        <div className="order-4 grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Colonne 1 : Grille Bento des modules opérationnels (7 col) */}
           <div className="card p-5 flex flex-col justify-between lg:col-span-7">
             <div>
@@ -2091,6 +2104,7 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
+      </div>
 
       {activeCategoryModal && (
         <SheetModal

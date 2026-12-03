@@ -52,6 +52,8 @@ function mapHistoryRow(r: any): BilletterieHistoryEntry {
     totalCoupures: parseFloat(r.total_coupures) || 0,
     srfPieces: parseFloat(r.srf_pieces) || 0,
     srfMoins: parseFloat(r.srf_moins) || 0,
+    pieceDepense: parseFloat(r.piece_depense) || 0,
+    noteVersement: r.note_versement || '',
     ver: parseFloat(r.ver) || 0,
     ttPhysique: parseFloat(r.tt_physique) || 0,
     recetteTheorique: parseFloat(r.recette_theorique) || 0,
@@ -75,7 +77,7 @@ async function buildOpenDayEntry(
   const ids = accounts.map((a) => a.id);
   const txnRows = await fetchTransactionsFromPool(pool, ids);
   const billRes = await pool.query(
-    'SELECT items, srf_moins, ver, recette_theorique FROM caisse_billetterie WHERE account_id = ANY($1::text[]) ORDER BY updated_at DESC LIMIT 1',
+    'SELECT items, srf_moins, ver, piece_depense, note_versement, recette_theorique FROM caisse_billetterie WHERE account_id = ANY($1::text[]) ORDER BY updated_at DESC LIMIT 1',
     [ids]
   );
   const bill = billRes.rows[0];
@@ -112,9 +114,10 @@ async function buildOpenDayEntry(
   );
   const totalCoupures = round3(fromItems > 0 ? fromItems : txnTPayer - txnVer);
   const srfMoins = parseFloat(bill?.srf_moins) || 0;
+  const pieceDepense = parseFloat(bill?.piece_depense) || 0;
   const ver = bill ? parseFloat(bill.ver) || 0 : round3(txnVer);
   const recetteTheorique = bill ? parseFloat(bill.recette_theorique) || 0 : round3(txnRecette);
-  const ttPhysique = round3(totalCoupures - srfMoins + ver);
+  const ttPhysique = round3(totalCoupures + srfMoins + pieceDepense + ver);
   const latest = archivedTransactions[0]?.date || new Date().toISOString();
 
   return {
@@ -126,6 +129,8 @@ async function buildOpenDayEntry(
     totalCoupures,
     srfPieces: 0,
     srfMoins,
+    pieceDepense,
+    noteVersement: bill?.note_versement || '',
     ver,
     ttPhysique,
     recetteTheorique: round3(recetteTheorique),
@@ -284,6 +289,8 @@ export async function POST(req: NextRequest) {
       totalCoupures = 0,
       srfPieces = 0,
       srfMoins = 0,
+      pieceDepense = 0,
+      noteVersement = '',
       ver = 0,
       ttPhysique = 0,
       recetteTheorique = 0,
@@ -342,6 +349,8 @@ export async function POST(req: NextRequest) {
       srfPieces,
       srfMoins,
       ver,
+      pieceDepense,
+      noteVersement,
       ttPhysique,
       recetteTheorique,
       ecartReste,
@@ -351,8 +360,8 @@ export async function POST(req: NextRequest) {
         notes,
     ];
     const insertSql = `INSERT INTO caisse_billetterie_history (
-        id, account_id, date_cloture, total_coupures, srf_pieces, srf_moins, ver, tt_physique, recette_theorique, ecart_reste, items, archived_transactions, caissier_nom, notes
-      ) VALUES ($1, $2, NOW(), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`;
+        id, account_id, date_cloture, total_coupures, srf_pieces, srf_moins, ver, piece_depense, note_versement, tt_physique, recette_theorique, ecart_reste, items, archived_transactions, caissier_nom, notes
+      ) VALUES ($1, $2, NOW(), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`;
 
     for (const pool of historyPools) {
       await pool.query(insertSql, insertParams);
@@ -367,6 +376,8 @@ export async function POST(req: NextRequest) {
       `UPDATE caisse_billetterie
        SET srf_moins = 0,
            ver = 0,
+           piece_depense = 0,
+           note_versement = '',
            recette_theorique = 0,
            items = (
              SELECT COALESCE(jsonb_agg(jsonb_set(elem, '{nombre}', '0')), '[]'::jsonb)
@@ -449,6 +460,8 @@ export async function PATCH(req: NextRequest) {
     const accountId = String(body.accountId || '').trim();
     const totalCoupures = round3(Number(body.totalCoupures));
     const srfMoins = round3(Number(body.srfMoins));
+    const pieceDepense = round3(Number(body.pieceDepense) || 0);
+    const noteVersement = String(body.noteVersement || '');
     const ver = round3(Number(body.ver));
     const recetteTheorique = round3(Number(body.recetteTheorique));
     const notes = String(body.notes || '');
@@ -460,7 +473,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Montants invalides.' }, { status: 400 });
     }
 
-    const ttPhysique = round3(totalCoupures + srfMoins + ver);
+    const ttPhysique = round3(totalCoupures + srfMoins + pieceDepense + ver);
     const ecartReste = round3(ttPhysique - recetteTheorique);
 
     const ownerRes = await mainPool.query(
@@ -471,10 +484,10 @@ export async function PATCH(req: NextRequest) {
     const ownerPool = ownerUrl ? getPool(ownerUrl) : mainPool;
 
     const sql = `UPDATE caisse_billetterie_history
-       SET total_coupures = $1, srf_moins = $2, ver = $3, tt_physique = $4,
-           recette_theorique = $5, ecart_reste = $6, notes = $7
-       WHERE id = $8 AND account_id = $9`;
-    const params = [totalCoupures, srfMoins, ver, ttPhysique, recetteTheorique, ecartReste, notes, id, accountId];
+       SET total_coupures = $1, srf_moins = $2, ver = $3, piece_depense = $4, note_versement = $5,
+           tt_physique = $6, recette_theorique = $7, ecart_reste = $8, notes = $9
+       WHERE id = $10 AND account_id = $11`;
+    const params = [totalCoupures, srfMoins, ver, pieceDepense, noteVersement, ttPhysique, recetteTheorique, ecartReste, notes, id, accountId];
     const updated = await mainPool.query(sql, params);
     if (ownerPool !== mainPool) {
       await ownerPool.query(sql, params);
@@ -485,7 +498,7 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      entry: { id, accountId, totalCoupures, srfMoins, ver, ttPhysique, recetteTheorique, ecartReste, notes },
+      entry: { id, accountId, totalCoupures, srfMoins, pieceDepense, noteVersement, ver, ttPhysique, recetteTheorique, ecartReste, notes },
     });
   } catch (error: any) {
     console.error('Billetterie history PATCH error:', error);

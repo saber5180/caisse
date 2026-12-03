@@ -17,11 +17,15 @@ export default function BilletteriePage() {
   const currentUser = useCaisseStore((state) => state.currentUser);
   const items = useCaisseStore((state) => state.billetterieItems);
   const srfMoins = useCaisseStore((state) => state.srfMoins);
+  const pieceDepense = useCaisseStore((state) => state.pieceDepense);
+  const noteVersement = useCaisseStore((state) => state.noteVersement);
   const ver = useCaisseStore((state) => state.ver);
   const recetteTheorique = useCaisseStore((state) => state.recettePhysiqueTheorique);
 
   const setBilletterieCount = useCaisseStore((state) => state.setBilletterieCount);
   const setSrfMoins = useCaisseStore((state) => state.setSrfMoins);
+  const setPieceDepense = useCaisseStore((state) => state.setPieceDepense);
+  const setNoteVersement = useCaisseStore((state) => state.setNoteVersement);
   const setVer = useCaisseStore((state) => state.setVer);
   const setRecetteTheorique = useCaisseStore((state) => state.setRecettePhysiqueTheorique);
   const cloturerJournee = useCaisseStore((state) => state.cloturerJournee);
@@ -39,7 +43,7 @@ export default function BilletteriePage() {
     .filter((i) => !i.isBillet && i.valeur < 5)
     .reduce((sum, item) => sum + item.nombre * item.valeur, 0);
 
-  const tt = totalCoupures + srfMoins + ver;
+  const tt = totalCoupures + srfMoins + pieceDepense + ver;
   const reste = tt - recetteTheorique;
 
   const handlePrint = () => {
@@ -50,6 +54,8 @@ export default function BilletteriePage() {
     if (confirm('Réinitialiser toutes les quantités de billets et pièces à 0 ?')) {
       items.forEach((_, idx) => setBilletterieCount(idx, 0));
       setSrfMoins(0);
+      setPieceDepense(0);
+      setNoteVersement('');
       setVer(0);
     }
   };
@@ -64,6 +70,8 @@ export default function BilletteriePage() {
           totalCoupures,
           srfPieces: srfCoinsOnly,
           srfMoins,
+          pieceDepense,
+          noteVersement,
           ver,
           ttPhysique: tt,
           recetteTheorique,
@@ -102,7 +110,9 @@ export default function BilletteriePage() {
       const navSequence = [
         ...items.map((_, i) => `${prefix}${i}`),
         'billetterie-srf-moins',
+        'billetterie-piece-depense',
         'billetterie-ver',
+        'billetterie-note-versement',
         'billetterie-recette',
       ];
 
@@ -252,10 +262,22 @@ export default function BilletteriePage() {
                   <span className="font-mono">-{formatMoney(srfMoins)} TND</span>
                 </div>
               )}
+              {pieceDepense > 0 && (
+                <div className="flex justify-between text-rose-700">
+                  <span>Pièce de dépense :</span>
+                  <span className="font-mono">-{formatMoney(pieceDepense)} TND</span>
+                </div>
+              )}
               {ver > 0 && (
                 <div className="flex justify-between text-indigo-700">
                   <span>Versements en Coffre / Banque :</span>
                   <span className="font-mono font-bold">+{formatMoney(ver)} TND</span>
+                </div>
+              )}
+              {noteVersement.trim() && (
+                <div className="flex justify-between gap-3">
+                  <span>Note versement / banque :</span>
+                  <span className="text-right font-semibold">{noteVersement}</span>
                 </div>
               )}
             </div>
@@ -394,7 +416,7 @@ export default function BilletteriePage() {
               </div>
 
               {/* Champs de rapprochement : 3 colonnes sur tablette, 1 colonne sur mobile et grand écran */}
-              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-1">
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-1">
                 <div>
                   <label htmlFor="billetterie-srf-moins" className="label">
                     SRF − (Retenues / Déductions)
@@ -406,6 +428,24 @@ export default function BilletteriePage() {
                     value={srfMoins === 0 ? '' : srfMoins}
                     onChange={(e) => setSrfMoins(parseFloat(e.target.value) || 0)}
                     onKeyDown={(e) => handleNavKeyDown(e, 'billetterie-srf-moins')}
+                    onFocus={(e) => e.target.select()}
+                    onClick={(e) => (e.target as HTMLInputElement).select()}
+                    placeholder="0.000"
+                    className="input num font-bold text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="billetterie-piece-depense" className="label">
+                    Pièce de dépense
+                  </label>
+                  <input
+                    id="billetterie-piece-depense"
+                    type="number"
+                    step="0.001"
+                    value={pieceDepense === 0 ? '' : pieceDepense}
+                    onChange={(e) => setPieceDepense(parseFloat(e.target.value) || 0)}
+                    onKeyDown={(e) => handleNavKeyDown(e, 'billetterie-piece-depense')}
                     onFocus={(e) => e.target.select()}
                     onClick={(e) => (e.target as HTMLInputElement).select()}
                     placeholder="0.000"
@@ -428,6 +468,21 @@ export default function BilletteriePage() {
                     onClick={(e) => (e.target as HTMLInputElement).select()}
                     placeholder="0.000"
                     className="input num font-bold text-sky-800 border-sky-200 bg-sky-50/30"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="billetterie-note-versement" className="label">
+                    Note versement / banque
+                  </label>
+                  <input
+                    id="billetterie-note-versement"
+                    type="text"
+                    value={noteVersement}
+                    onChange={(e) => setNoteVersement(e.target.value)}
+                    onKeyDown={(e) => handleNavKeyDown(e, 'billetterie-note-versement')}
+                    placeholder="Ex. Versement BIAT, Attijari, BH, Coffre"
+                    className="input font-semibold text-slate-900"
                   />
                 </div>
 

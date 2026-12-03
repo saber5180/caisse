@@ -17,13 +17,19 @@ export function cleanConnectionString(rawUrl?: string): string {
   return url.replace(/&?channel_binding=require/g, '');
 }
 
+function sslFor(url: string): false | { rejectUnauthorized: false } {
+  if (/sslmode=disable/i.test(url)) return false;
+  if (/@(localhost|127\.0\.0\.1)(:|\/)/i.test(url)) return false;
+  return { rejectUnauthorized: false };
+}
+
 export function getPool(customUrl?: string): Pool {
   const url = cleanConnectionString(customUrl);
   let pool = globalPools.pools!.get(url);
   if (!pool) {
     pool = new Pool({
       connectionString: url,
-      ssl: { rejectUnauthorized: false },
+      ssl: sslFor(url),
       max: 5,
       idleTimeoutMillis: 30000,
     });
@@ -104,9 +110,14 @@ export async function initDatabaseSchema(customUrl?: string) {
       items JSONB NOT NULL,
       srf_moins NUMERIC(12, 3) NOT NULL DEFAULT 0,
       ver NUMERIC(12, 3) NOT NULL DEFAULT 0,
+      piece_depense NUMERIC(12, 3) NOT NULL DEFAULT 0,
+      note_versement TEXT NOT NULL DEFAULT '',
       recette_theorique NUMERIC(12, 3) NOT NULL DEFAULT 0,
       updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
     );
+
+    ALTER TABLE caisse_billetterie ADD COLUMN IF NOT EXISTS piece_depense NUMERIC(12, 3) NOT NULL DEFAULT 0;
+    ALTER TABLE caisse_billetterie ADD COLUMN IF NOT EXISTS note_versement TEXT NOT NULL DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS caisse_desk_state (
       account_id VARCHAR(64) PRIMARY KEY REFERENCES caisse_accounts(id) ON DELETE CASCADE,
@@ -126,6 +137,8 @@ export async function initDatabaseSchema(customUrl?: string) {
       srf_pieces NUMERIC(12, 3) NOT NULL DEFAULT 0,
       srf_moins NUMERIC(12, 3) NOT NULL DEFAULT 0,
       ver NUMERIC(12, 3) NOT NULL DEFAULT 0,
+      piece_depense NUMERIC(12, 3) NOT NULL DEFAULT 0,
+      note_versement TEXT NOT NULL DEFAULT '',
       tt_physique NUMERIC(12, 3) NOT NULL DEFAULT 0,
       recette_theorique NUMERIC(12, 3) NOT NULL DEFAULT 0,
       ecart_reste NUMERIC(12, 3) NOT NULL DEFAULT 0,
@@ -138,6 +151,8 @@ export async function initDatabaseSchema(customUrl?: string) {
     );
 
     ALTER TABLE caisse_billetterie_history ADD COLUMN IF NOT EXISTS archived_transactions JSONB NOT NULL DEFAULT '[]'::jsonb;
+    ALTER TABLE caisse_billetterie_history ADD COLUMN IF NOT EXISTS piece_depense NUMERIC(12, 3) NOT NULL DEFAULT 0;
+    ALTER TABLE caisse_billetterie_history ADD COLUMN IF NOT EXISTS note_versement TEXT NOT NULL DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS caisse_hero_state (
       account_id VARCHAR(64) PRIMARY KEY REFERENCES caisse_accounts(id) ON DELETE CASCADE,
