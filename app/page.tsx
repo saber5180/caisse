@@ -16,6 +16,7 @@ import StatCard from '@/components/StatCard';
 import SheetModal from '@/components/SheetModal';
 import EmptyState from '@/components/EmptyState';
 import PrintReceiptModal, { ReceiptData } from '@/components/PrintReceiptModal';
+import BanqueNoteField from '@/components/BanqueNoteField';
 import { BilletterieHistoryEntry, CashTransaction, Driver } from '@/types/caisse';
 import {
   IconAlert,
@@ -1683,7 +1684,7 @@ export default function DashboardPage() {
                     </h3>
                     <p className="text-[11px] text-slate-400">
                       {isSupervisorOrAdmin
-                        ? 'Clôtures jour par jour · CRNU, CRSF et CRTN'
+                        ? 'Journée en cours · CRNU, CRSF et CRTN'
                         : `Clôtures jour par jour · ${currentUser?.caisseCode || 'ma caisse'}`}
                     </p>
                   </div>
@@ -1718,6 +1719,7 @@ export default function DashboardPage() {
                 {(() => {
                   const rows = closureRows
                     .filter((row) => {
+                      if (isSupervisorOrAdmin && !row.isOpenDay) return false;
                       if (!isSupervisorOrAdmin || closureCaisse === 'ALL') return true;
                       return String(row.caisseCode || '').toUpperCase() === closureCaisse;
                     })
@@ -1725,7 +1727,7 @@ export default function DashboardPage() {
                   if (rows.length === 0) {
                     return (
                       <p className="py-8 text-center text-xs font-medium text-slate-400">
-                        Aucune clôture enregistrée.
+                        {isSupervisorOrAdmin ? 'Aucune journée en cours.' : 'Aucune clôture enregistrée.'}
                       </p>
                     );
                   }
@@ -1753,8 +1755,19 @@ export default function DashboardPage() {
                             <p className="mt-1 text-[11px] text-slate-500">
                               Espèces {formatMoney(row.totalCoupures)} · Versements {formatMoney(row.ver)} · Pièce{' '}
                               {formatMoney(row.pieceDepense || 0)}
-                              {row.noteVersement?.trim() ? ` · ${row.noteVersement}` : ''}
                             </p>
+                            <BanqueNoteField
+                              entry={row}
+                              onSaved={(note) =>
+                                setClosureRows((prev) =>
+                                  prev.map((item) =>
+                                    item.id === row.id && item.accountId === row.accountId
+                                      ? { ...item, noteVersement: note }
+                                      : item
+                                  )
+                                )
+                              }
+                            />
                           </div>
                         );
                       })}

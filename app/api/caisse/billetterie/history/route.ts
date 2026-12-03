@@ -451,11 +451,81 @@ async function requireSuperviseur() {
 
 export async function PATCH(req: NextRequest) {
   try {
+    const body = await req.json();
+    if (body.noteOnly) {
+      await ensureDefaultAccountsAndSeed();
+      const session = await getSessionUser();
+      if (!session) return NextResponse.json({ error: 'Non authentifié' }, { status: 401 });
+      const mainPool = getPool();
+      const meRes = await mainPool.query(
+        'SELECT id, role, caisse_code FROM caisse_accounts WHERE id = $1',
+        [session.id]
+      );
+      if (meRes.rows.length === 0) {
+        return NextResponse.json({ error: 'Compte introuvable' }, { status: 404 });
+      }
+      const me = meRes.rows[0];
+      const isBoss = me.role === 'superviseur' || me.role === 'admin';
+      const noteVersement = String(body.noteVersement || '').trim().slice(0, 240);
+      const id = String(body.id || '').trim();
+      const accountId = String(body.accountId || '').trim();
+      const caisseCode = String(body.caisseCode || '').toUpperCase();
+      if (!id) return NextResponse.json({ error: 'Clôture introuvable.' }, { status: 400 });
+
+      if (id.startsWith('LIVE-')) {
+        const code = (caisseCode || id.slice(5)).toUpperCase();
+        if (!isBoss && String(me.caisse_code || '').toUpperCase() !== code) {
+          return NextResponse.json({ error: 'Modification refusée.' }, { status: 403 });
+        }
+        const cashiers = await loadCashierAccounts(mainPool);
+        const ids = (cashiers.get(code as 'CRNU' | 'CRSF' | 'CRTN') || []).map((a) => a.id);
+        if (accountId && !ids.includes(accountId)) ids.push(accountId);
+        if (ids.length === 0) {
+          return NextResponse.json({ error: 'Caisse introuvable.' }, { status: 404 });
+        }
+        await mainPool.query(
+          `INSERT INTO caisse_billetterie (account_id, items, srf_moins, ver, piece_depense, note_versement, recette_theorique, updated_at)
+           SELECT id, '[]'::jsonb, 0, 0, 0, $1, 0, CURRENT_TIMESTAMP
+           FROM unnest($2::text[]) AS id
+           ON CONFLICT (account_id) DO UPDATE SET
+             note_versement = EXCLUDED.note_versement,
+             updated_at = CURRENT_TIMESTAMP`,
+          [noteVersement, ids]
+        );
+        return NextResponse.json({ success: true, noteVersement });
+      }
+
+      const ownerRes = await mainPool.query(
+        'SELECT id, caisse_code, custom_db_url FROM caisse_accounts WHERE id = $1',
+        [accountId]
+      );
+      const owner = ownerRes.rows[0];
+      if (!owner) return NextResponse.json({ error: 'Clôture introuvable.' }, { status: 404 });
+      const sameCaisse =
+        String(me.caisse_code || '').toUpperCase() === String(owner.caisse_code || '').toUpperCase();
+      if (!isBoss && session.id !== accountId && !sameCaisse) {
+        return NextResponse.json({ error: 'Modification refusée.' }, { status: 403 });
+      }
+      const ownerPool = owner.custom_db_url ? getPool(owner.custom_db_url) : mainPool;
+      const updated = await mainPool.query(
+        `UPDATE caisse_billetterie_history SET note_versement = $1 WHERE id = $2 AND account_id = $3`,
+        [noteVersement, id, accountId]
+      );
+      if (ownerPool !== mainPool) {
+        await ownerPool.query(
+          `UPDATE caisse_billetterie_history SET note_versement = $1 WHERE id = $2 AND account_id = $3`,
+          [noteVersement, id, accountId]
+        );
+      }
+      if ((updated.rowCount || 0) === 0) {
+        return NextResponse.json({ error: 'Clôture introuvable.' }, { status: 404 });
+      }
+      return NextResponse.json({ success: true, noteVersement });
+    }
+
     const auth = await requireSuperviseur();
     if (auth.error || !auth.mainPool) return auth.error!;
     const mainPool = auth.mainPool;
-
-    const body = await req.json();
     const id = String(body.id || '').trim();
     const accountId = String(body.accountId || '').trim();
     const totalCoupures = round3(Number(body.totalCoupures));

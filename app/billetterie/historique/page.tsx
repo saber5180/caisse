@@ -7,6 +7,7 @@ import { BilletterieHistoryEntry, CoinBreakdownItem } from '@/types/caisse';
 import { useCaisseStore } from '@/lib/store';
 import { formatMoney } from '@/lib/utils';
 import PageHeader from '@/components/PageHeader';
+import BanqueNoteField from '@/components/BanqueNoteField';
 import {
   IconArrowLeft,
   IconBuilding,
@@ -39,6 +40,7 @@ export default function BilletterieHistoriquePage() {
   const [editVer, setEditVer] = useState('');
   const [editRecette, setEditRecette] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editNoteVersement, setEditNoteVersement] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [editSaving, setEditSaving] = useState(false);
 
@@ -94,6 +96,7 @@ export default function BilletterieHistoriquePage() {
     setEditVer(entry.ver.toFixed(3));
     setEditRecette(entry.recetteTheorique.toFixed(3));
     setEditNotes(entry.notes || '');
+    setEditNoteVersement(entry.noteVersement || '');
     setEditError(null);
   };
 
@@ -119,7 +122,7 @@ export default function BilletterieHistoriquePage() {
           totalCoupures,
           srfMoins,
           pieceDepense: editingEntry.pieceDepense || 0,
-          noteVersement: editingEntry.noteVersement || '',
+          noteVersement: editNoteVersement.trim(),
           ver,
           recetteTheorique,
           notes: editNotes,
@@ -136,7 +139,17 @@ export default function BilletterieHistoriquePage() {
       setHistory((prev) =>
         prev.map((item) =>
           item.id === editingEntry.id && item.accountId === editingEntry.accountId
-            ? { ...item, totalCoupures, srfMoins, ver, recetteTheorique, ttPhysique, ecartReste, notes: editNotes }
+            ? {
+                ...item,
+                totalCoupures,
+                srfMoins,
+                ver,
+                recetteTheorique,
+                ttPhysique,
+                ecartReste,
+                notes: editNotes,
+                noteVersement: editNoteVersement.trim(),
+              }
             : item
         )
       );
@@ -341,8 +354,8 @@ export default function BilletterieHistoriquePage() {
                 )}
                 {printEntry.noteVersement?.trim() && (
                   <div className="flex justify-between gap-3">
-                    <span>Note versement / banque :</span>
-                    <span className="text-right font-semibold">{printEntry.noteVersement}</span>
+                    <span>Banque / note :</span>
+                    <span className="text-right font-mono font-bold tracking-wide">{printEntry.noteVersement}</span>
                   </div>
                 )}
                 {printEntry.ver > 0 && (
@@ -683,10 +696,23 @@ export default function BilletterieHistoriquePage() {
                                     </p>
                                   </div>
                                   <div className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5">
-                                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Banque / note</p>
-                                    <p className="truncate text-xs font-semibold text-slate-800" title={item.noteVersement || ''}>
-                                      {item.noteVersement?.trim() || '—'}
-                                    </p>
+                                    <BanqueNoteField
+                                      entry={item}
+                                      onSaved={(note) => {
+                                        setHistory((prev) =>
+                                          prev.map((row) =>
+                                            row.id === item.id && row.accountId === item.accountId
+                                              ? { ...row, noteVersement: note }
+                                              : row
+                                          )
+                                        );
+                                        setSelectedEntry((current) =>
+                                          current && current.id === item.id && current.accountId === item.accountId
+                                            ? { ...current, noteVersement: note }
+                                            : current
+                                        );
+                                      }}
+                                    />
                                   </div>
                                 </div>
 
@@ -784,6 +810,17 @@ export default function BilletterieHistoriquePage() {
                   <input value={editVer} onChange={(e) => setEditVer(e.target.value)} inputMode="decimal" className="input mt-1 w-full" />
                 </label>
                 <label className="block text-xs font-bold text-slate-600">
+                  Banque / note
+                  <input
+                    value={editNoteVersement}
+                    onChange={(e) => setEditNoteVersement(e.target.value)}
+                    maxLength={80}
+                    spellCheck={false}
+                    placeholder=""
+                    className="input mt-1 w-full font-mono font-bold tracking-wide"
+                  />
+                </label>
+                <label className="block text-xs font-bold text-slate-600">
                   Recette attendue (TND)
                   <input value={editRecette} onChange={(e) => setEditRecette(e.target.value)} inputMode="decimal" className="input mt-1 w-full" />
                 </label>
@@ -871,9 +908,9 @@ export default function BilletterieHistoriquePage() {
                     </div>
                     <div className="bg-white p-2.5 sm:p-3 rounded-2xl border border-slate-200 sm:col-span-2">
                       <span className="text-[10px] text-slate-500 uppercase font-bold block">
-                        Note versement / banque
+                        Banque / note
                       </span>
-                      <strong className="text-xs sm:text-sm text-slate-900">
+                      <strong className="font-mono text-xs font-bold tracking-wide text-slate-900 sm:text-sm">
                         {selectedEntry.noteVersement?.trim() || '—'}
                       </strong>
                     </div>

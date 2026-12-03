@@ -276,8 +276,8 @@ export default function BilletteriePage() {
               )}
               {noteVersement.trim() && (
                 <div className="flex justify-between gap-3">
-                  <span>Note versement / banque :</span>
-                  <span className="text-right font-semibold">{noteVersement}</span>
+                  <span>Banque / note :</span>
+                  <span className="text-right font-mono font-bold tracking-wide">{noteVersement}</span>
                 </div>
               )}
             </div>
@@ -473,16 +473,19 @@ export default function BilletteriePage() {
 
                 <div>
                   <label htmlFor="billetterie-note-versement" className="label">
-                    Note versement / banque
+                    Banque / note
                   </label>
                   <input
                     id="billetterie-note-versement"
                     type="text"
                     value={noteVersement}
+                    maxLength={80}
+                    spellCheck={false}
                     onChange={(e) => setNoteVersement(e.target.value)}
                     onKeyDown={(e) => handleNavKeyDown(e, 'billetterie-note-versement')}
-                    placeholder="Ex. Versement BIAT, Attijari, BH, Coffre"
-                    className="input font-semibold text-slate-900"
+                    onFocus={(e) => e.target.select()}
+                    placeholder=""
+                    className="input font-mono text-sm font-bold tracking-wide text-slate-900"
                   />
                 </div>
 
