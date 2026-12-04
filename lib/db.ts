@@ -164,6 +164,48 @@ export async function initDatabaseSchema(customUrl?: string) {
       updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS caisse_passation (
+      account_id VARCHAR(64) PRIMARY KEY REFERENCES caisse_accounts(id) ON DELETE CASCADE,
+      holder VARCHAR(80) NOT NULL DEFAULT 'Jilani',
+      pending_to VARCHAR(80) NOT NULL DEFAULT '',
+      pending_from VARCHAR(80) NOT NULL DEFAULT '',
+      pending_at TIMESTAMP WITH TIME ZONE,
+      snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+      tt_physique NUMERIC(12, 3) NOT NULL DEFAULT 0,
+      ecart_reste NUMERIC(12, 3) NOT NULL DEFAULT 0,
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS caisse_passation_log (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL REFERENCES caisse_accounts(id) ON DELETE CASCADE,
+      kind VARCHAR(20) NOT NULL,
+      from_op VARCHAR(255) NOT NULL DEFAULT '',
+      to_op VARCHAR(255) NOT NULL DEFAULT '',
+      tt_physique NUMERIC(12, 3) NOT NULL DEFAULT 0,
+      ecart_reste NUMERIC(12, 3) NOT NULL DEFAULT 0,
+      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );
+
+    ALTER TABLE caisse_passation_log ADD COLUMN IF NOT EXISTS caisse_code VARCHAR(20) NOT NULL DEFAULT '';
+    ALTER TABLE caisse_passation_log ALTER COLUMN from_op TYPE VARCHAR(255);
+    ALTER TABLE caisse_passation_log ALTER COLUMN to_op TYPE VARCHAR(255);
+
+    CREATE TABLE IF NOT EXISTS caisse_shift_handover (
+      caisse_code VARCHAR(20) PRIMARY KEY,
+      holder_id VARCHAR(64) NOT NULL DEFAULT '',
+      holder_name VARCHAR(255) NOT NULL DEFAULT '',
+      pending_to_id VARCHAR(64) NOT NULL DEFAULT '',
+      pending_to_name VARCHAR(255) NOT NULL DEFAULT '',
+      pending_from_id VARCHAR(64) NOT NULL DEFAULT '',
+      pending_from_name VARCHAR(255) NOT NULL DEFAULT '',
+      pending_at TIMESTAMP WITH TIME ZONE,
+      snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+      tt_physique NUMERIC(12, 3) NOT NULL DEFAULT 0,
+      ecart_reste NUMERIC(12, 3) NOT NULL DEFAULT 0,
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS caisse_audit_log (
       id VARCHAR(64) PRIMARY KEY,
       actor_id VARCHAR(64),

@@ -18,6 +18,8 @@ import EmptyState from '@/components/EmptyState';
 import PrintReceiptModal, { ReceiptData } from '@/components/PrintReceiptModal';
 import BanqueNoteField from '@/components/BanqueNoteField';
 import { BilletterieHistoryEntry, CashTransaction, Driver } from '@/types/caisse';
+import CrnuPassationPanel from '@/components/CrnuPassationPanel';
+import { caisseAccessLocked, isDeskCashier } from '@/lib/crnu-operators';
 import {
   IconAlert,
   IconArrowRight,
@@ -165,6 +167,9 @@ export default function DashboardPage() {
   const isSyncing = useCaisseStore((state) => state.isSyncing);
 
   const isSuperviseur = currentUser?.role === 'superviseur';
+  const passation = useCaisseStore((state) => state.passation);
+  const isCrnuDesk = isDeskCashier(currentUser) && (passation?.accounts.length || 0) > 1;
+  const crnuLocked = caisseAccessLocked(currentUser, passation);
   const isAdmin = currentUser?.role === 'admin';
   const isSupervisorOrAdmin = isSuperviseur || isAdmin;
 
@@ -210,9 +215,9 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [heroKey]);
+  }, [heroKey, passation?.holderId, passation?.pendingToId]);
   useEffect(() => {
-    if (!heroLoaded || !heroKey || isSuperviseur) return;
+    if (!heroLoaded || !heroKey || isSuperviseur || crnuLocked) return;
     const timer = setTimeout(() => {
       fetch('/api/caisse/hero', {
         method: 'POST',
@@ -227,7 +232,7 @@ export default function DashboardPage() {
       }).catch(() => {});
     }, 600);
     return () => clearTimeout(timer);
-  }, [heroLoaded, heroKey, isSuperviseur, heroSerie, heroSerie2, heroSerie3, heroSousSerie, ecartValeurInput]);
+  }, [heroLoaded, heroKey, isSuperviseur, crnuLocked, heroSerie, heroSerie2, heroSerie3, heroSousSerie, ecartValeurInput]);
   const [editSerie, setEditSerie] = useState('');
   const [editSousSerie, setEditSousSerie] = useState('');
   const [editMontantBordereau, setEditMontantBordereau] = useState<number>(0);
@@ -619,7 +624,7 @@ export default function DashboardPage() {
                 <span>Actualiser</span>
               </button>
 
-              {!isSuperviseur && (
+              {!isSuperviseur && !crnuLocked && (
                 <>
                   <Link
                     href="/billetterie"
@@ -640,6 +645,8 @@ export default function DashboardPage() {
               )}
             </div>
           </div>
+
+          {isCrnuDesk && <CrnuPassationPanel />}
 
           {/* Contenu du cockpit : Vue Superviseur vs Vue Caisse (Séries + Cumuls) */}
           {isSuperviseur ? (
@@ -715,6 +722,12 @@ export default function DashboardPage() {
                 </div>
               </div>
             </div>
+          ) : crnuLocked ? (
+            <p className="mt-5 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-5 text-sm text-slate-300">
+              {passation
+                ? 'Bordereaux, mouvements, séries et billetterie sont masqués. Seul l’opérateur en poste, après réception de la caisse, peut les voir et les modifier.'
+                : 'Vérification de l’opérateur en poste…'}
+            </p>
           ) : (
             <div className="mt-5 grid grid-cols-1 gap-4 xl:grid-cols-12">
               {/* Module 1 : Séries & Sous-série */}
@@ -869,6 +882,8 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {!crnuLocked && (
+      <>
       {/* =========================================================================
           SUIVI EN TEMPS RÉEL DES CAISSES CRNU, CRSF, CRTN (SUPERVISEUR & ADMIN)
       ========================================================================= */}
@@ -2480,6 +2495,8 @@ export default function DashboardPage() {
               </div>
             </form>
         </SheetModal>
+      )}
+      </>
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser, ensureDefaultAccountsAndSeed } from '@/lib/auth';
 import { getPool } from '@/lib/db';
+import { assertCrnuHolder } from '@/lib/crnu-passation';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +36,14 @@ export async function POST(req: NextRequest) {
     await ensureDefaultAccountsAndSeed();
     const session = await getSessionUser();
     if (!session) return NextResponse.json({ error: 'Non authentifié' }, { status: 401 });
+    const accRes = await getPool().query(
+      'SELECT id, role, caisse_code FROM caisse_accounts WHERE id = $1',
+      [session.id]
+    );
+    if (accRes.rows[0]) {
+      const passationBlock = await assertCrnuHolder(accRes.rows[0], req);
+      if (passationBlock) return passationBlock;
+    }
     const b = await req.json();
     const clip = (v: any, n: number) => String(v ?? '').slice(0, n);
     await getPool().query(

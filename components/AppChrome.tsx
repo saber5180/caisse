@@ -12,6 +12,8 @@ import {
   IconLogout,
 } from './Icons';
 import { useCaisseStore } from '@/lib/store';
+import { caisseAccessLocked } from '@/lib/crnu-operators';
+import { CrnuLockedScreen } from './CrnuPassationPanel';
 
 export default function AppChrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -25,6 +27,8 @@ export default function AppChrome({ children }: { children: React.ReactNode }) {
   const refreshAlarms = useCaisseStore((state) => state.refreshAlarms);
 
   const currentUser = useCaisseStore((state) => state.currentUser);
+  const passation = useCaisseStore((state) => state.passation);
+  const crnuLocked = caisseAccessLocked(currentUser, passation);
   const setCurrentUser = useCaisseStore((state) => state.setCurrentUser);
   const resetStoreForAccount = useCaisseStore((state) => state.resetStoreForAccount);
   const fetchAccountData = useCaisseStore((state) => state.fetchAccountData);
@@ -228,7 +232,7 @@ export default function AppChrome({ children }: { children: React.ReactNode }) {
         )}
 
         <main className="mx-auto w-full max-w-[1600px] px-3 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-5 lg:px-6">
-          {children}
+          {crnuLocked && pathname !== '/' ? <CrnuLockedScreen /> : children}
         </main>
       </div>
     </>

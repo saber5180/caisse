@@ -24,6 +24,8 @@ import {
 } from '@/lib/cashierAccounts';
 import { logAudit } from '@/lib/audit';
 import { cleanScannerTr } from '@/lib/utils';
+import { listHandoverEvents, readHandover, assertCrnuHolder } from '@/lib/crnu-passation';
+import { isCaisseCode } from '@/lib/crnu-operators';
 
 const CAISSE_CODES_MAP: Record<string, { code: 'CRNU' | 'CRSF' | 'CRTN'; name: string }> = {
   'acc-crnu': { code: 'CRNU', name: 'Caisse CRNU' },
@@ -376,6 +378,7 @@ export async function GET() {
         for (const row of rows) {
           if (seen.has(row.id)) continue;
           seen.add(row.id);
+          if (String(row.notes || '').startsWith('Passation')) continue;
           const when = new Date(row.date_cloture).getTime();
           if (when >= startMs) cycleBordereaux += parseFloat(row.recette_theorique) || 0;
         }
@@ -415,6 +418,15 @@ export async function GET() {
       });
     }
 
+    const caisseCode = String(account.caisse_code || '').toUpperCase();
+    const isDeskCashier = account.role === 'cashier' && isCaisseCode(caisseCode);
+    let passation = null;
+    let passationEvents: any[] = [];
+    if (isDeskCashier || account.role === 'admin' || account.role === 'superviseur') {
+      if (isDeskCashier) passation = await readHandover(caisseCode);
+      passationEvents = await listHandoverEvents(isDeskCashier ? caisseCode : null);
+    }
+
     return NextResponse.json({
       success: true,
       data: {
@@ -426,6 +438,8 @@ export async function GET() {
         billetterie,
         deskState,
         cycleBordereaux,
+        passation,
+        passationEvents,
       },
     });
   } catch (error: any) {
@@ -475,6 +489,9 @@ export async function POST(req: NextRequest) {
         { status: 403 }
       );
     }
+
+    const passationBlock = await assertCrnuHolder(account, req);
+    if (passationBlock) return passationBlock;
 
     const body = await req.json();
     const { drivers, transactions, billetterie, deskState, clearAllHistory } = body;

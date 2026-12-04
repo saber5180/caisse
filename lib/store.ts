@@ -19,6 +19,11 @@ import {
   normalizeCaisseCode,
   ProgrammeImportError,
 } from './utils';
+import {
+  CrnuPassationEvent,
+  CrnuPassationState,
+  caisseAccessLocked,
+} from './crnu-operators';
 
 export const DEFAULT_DESK_ROWS: CashDeskRow[] = [
   { denomination: 20, entree: 0, sortie: 0 },
@@ -74,7 +79,7 @@ interface CaisseStore {
   isSyncing: boolean;
   lastSyncTime: string | null;
   fetchAccountData: () => Promise<void>;
-  syncToBackend: (syncDrivers?: boolean) => Promise<void>;
+  syncToBackend: (syncDrivers?: boolean, refreshAfter?: boolean) => Promise<void>;
   resetStoreForAccount: () => void;
   controlCaisse: (accountId: string, action: 'block' | 'unblock' | 'force_logout') => Promise<void>;
 
@@ -82,6 +87,11 @@ interface CaisseStore {
   caissesSummary: CaisseLiveSummary[];
   allTransactions: CashTransaction[];
   fleetPaidToday: FleetPayment[];
+
+  passation: CrnuPassationState | null;
+  passationEvents: CrnuPassationEvent[];
+  transferCrnuCaisse: (target: string) => Promise<{ ok: boolean; error?: string }>;
+  receiveCrnuCaisse: () => Promise<{ ok: boolean; error?: string }>;
 
   // Drivers
   drivers: Driver[];
@@ -197,6 +207,8 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
     caissesSummary: [] as CaisseLiveSummary[],
     allTransactions: [] as CashTransaction[],
     fleetPaidToday: [] as FleetPayment[],
+    passation: null,
+    passationEvents: [] as CrnuPassationEvent[],
     selectedDriverId: null,
     searchQuery: '',
     statusFilter: 'ALL' as const,
@@ -237,6 +249,74 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
     caissesSummary: [],
     allTransactions: [],
     fleetPaidToday: [],
+    passation: null,
+    passationEvents: [],
+
+    transferCrnuCaisse: async (target) => {
+      const state = get();
+      const items = state.billetterieItems;
+      const totalCoupures = items.reduce((sum, item) => sum + item.nombre * item.valeur, 0);
+      const srfPieces = items
+        .filter((item) => !item.isBillet && item.valeur < 5)
+        .reduce((sum, item) => sum + item.nombre * item.valeur, 0);
+      const ttPhysique = totalCoupures + state.srfMoins + state.pieceDepense + state.ver;
+      const ecartReste = ttPhysique - state.recettePhysiqueTheorique;
+      await get().syncToBackend(false, false);
+      try {
+        const res = await fetch('/api/caisse/passation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'transfer',
+            target,
+            snapshot: {
+              items,
+              srfMoins: state.srfMoins,
+              pieceDepense: state.pieceDepense,
+              noteVersement: state.noteVersement,
+              ver: state.ver,
+              recetteTheorique: state.recettePhysiqueTheorique,
+              totalCoupures,
+              srfPieces,
+              ttPhysique,
+              ecartReste,
+            },
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) return { ok: false, error: json.error || 'Transfert refusé.' };
+        set({
+          passation: json.passation || null,
+          feedbackMessage: { type: 'success', text: json.message || 'Caisse transférée. Journée toujours ouverte.' },
+        });
+        await get().fetchAccountData();
+        return { ok: true };
+      } catch (error: any) {
+        return { ok: false, error: error?.message || 'Erreur réseau' };
+      }
+    },
+
+    receiveCrnuCaisse: async () => {
+      try {
+        const res = await fetch('/api/caisse/passation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'receive' }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) return { ok: false, error: json.error || 'Réception refusée.' };
+        hasPendingSync = false;
+        hasPendingDriverSync = false;
+        set({
+          passation: json.passation || null,
+          feedbackMessage: { type: 'success', text: json.message || 'Caisse reçue.' },
+        });
+        await get().fetchAccountData();
+        return { ok: true };
+      } catch (error: any) {
+        return { ok: false, error: error?.message || 'Erreur réseau' };
+      }
+    },
 
     resetStoreForAccount: () => {
       hasPendingSync = false;
@@ -317,6 +397,8 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
               billetterie,
               deskState,
               cycleBordereaux,
+              passation,
+              passationEvents,
             } = json.data;
             const normalizedDrivers: Driver[] = Array.isArray(drivers)
               ? drivers.map((d: Driver) => {
@@ -351,6 +433,20 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
               deskRows: deskState?.deskRows || DEFAULT_DESK_ROWS.map((row) => ({ ...row })),
               deskRecette: deskState?.deskRecette ?? 0,
               deskVersement: deskState?.deskVersement ?? 0,
+              passation: (() => {
+                const incoming = passation ?? null;
+                const prev = get().passation;
+                if (
+                  prev?.pendingToId &&
+                  incoming &&
+                  !incoming.pendingToId &&
+                  incoming.holderId === prev.holderId
+                ) {
+                  return prev;
+                }
+                return incoming;
+              })(),
+              passationEvents: Array.isArray(passationEvents) ? passationEvents : [],
             };
 
             if (firstLoad) {
@@ -369,8 +465,14 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
       }
     },
 
-    syncToBackend: async (syncDrivers = false) => {
+    syncToBackend: async (syncDrivers = false, refreshAfter = true) => {
       if (get().currentUser?.role === 'superviseur') {
+        hasPendingSync = false;
+        hasPendingDriverSync = false;
+        return;
+      }
+      const user = get().currentUser;
+      if (caisseAccessLocked(user, get().passation)) {
         hasPendingSync = false;
         hasPendingDriverSync = false;
         return;
@@ -413,6 +515,11 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
 
         if (res.status === 401 || res.status === 403) {
           const errJson = await res.json().catch(() => ({}));
+          if (errJson.reason === 'passation') {
+            hasPendingSync = false;
+            hasPendingDriverSync = false;
+            return;
+          }
           if (errJson.reason === 'blocked' || errJson.reason === 'force_logout') {
             hasPendingSync = false;
             hasPendingDriverSync = false;
@@ -429,8 +536,7 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
           hasPendingDriverSync = false;
           pendingRemovedDriverIds = pendingRemovedDriverIds.filter((id) => !removedSnapshot.includes(id));
           set({ lastSyncTime: new Date().toLocaleTimeString('fr-FR') });
-          // Refresh multi-caisse summary & global driver states
-          void get().fetchAccountData();
+          if (refreshAfter) void get().fetchAccountData();
         } else {
           console.error('Sync failed with status:', res.status);
         }

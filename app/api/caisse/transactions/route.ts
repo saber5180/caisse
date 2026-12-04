@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ensureDefaultAccountsAndSeed, getSessionUser } from '@/lib/auth';
 import { getPool } from '@/lib/db';
 import { logAudit } from '@/lib/audit';
+import { assertCrnuHolder } from '@/lib/crnu-passation';
 
 function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
@@ -37,6 +38,9 @@ export async function PATCH(req: NextRequest) {
         { status: 403 }
       );
     }
+
+    const passationBlock = await assertCrnuHolder(account, req);
+    if (passationBlock) return passationBlock;
 
     const body = await req.json();
     const id = String(body.id || '').trim();

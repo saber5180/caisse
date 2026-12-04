@@ -27,6 +27,7 @@ export default function JournalPage() {
   const fetchAccountData = useCaisseStore((state) => state.fetchAccountData);
   const updateJournalTransaction = useCaisseStore((state) => state.updateJournalTransaction);
   const isSyncing = useCaisseStore((state) => state.isSyncing);
+  const passationEvents = useCaisseStore((state) => state.passationEvents);
 
   const isSuperviseur = currentUser?.role === 'superviseur';
   const isSupervisorOrAdmin = isSuperviseur || currentUser?.role === 'admin';
@@ -445,6 +446,47 @@ export default function JournalPage() {
           </div>
         )}
       </div>
+
+      {activeTab === 'ACTIF' &&
+        passationEvents.some(
+          (event) => !isSupervisorOrAdmin || caisseFilter === 'ALL' || event.caisseCode === caisseFilter
+        ) && (
+          <div className="card mb-4 overflow-hidden">
+            <div className="card-header bg-slate-50/70">
+              <h2 className="card-title text-sm">Passations de caisse</h2>
+              <span className="badge-emerald font-semibold text-[11px]">
+                {passationEvents.length} relève{passationEvents.length > 1 ? 's' : ''}
+              </span>
+            </div>
+            <ul className="divide-y divide-slate-100">
+              {passationEvents
+                .filter(
+                  (event) => !isSupervisorOrAdmin || caisseFilter === 'ALL' || event.caisseCode === caisseFilter
+                )
+                .map((event) => (
+                <li key={event.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-slate-900">
+                      {event.caisseCode ? `${event.caisseCode} · ` : ''}
+                      {event.kind === 'RECEPTION' ? 'Réception' : 'Transfert'} · {event.fromOp} → {event.toOp}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500">{formatDateTime(event.createdAt)}</p>
+                  </div>
+                  <div className="text-right text-xs">
+                    <p className="font-semibold text-slate-700">
+                      Total physique (TT){' '}
+                      <span className="font-mono font-bold text-slate-900">{formatMoney(event.ttPhysique)} TND</span>
+                    </p>
+                    <p className="mt-0.5 font-semibold text-slate-500">
+                      Écart{' '}
+                      <span className="font-mono font-bold text-slate-800">{formatMoney(event.ecartReste)} TND</span>
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
       {/* Résumé Financier (4 cartes) */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 mb-4">

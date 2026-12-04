@@ -12,6 +12,7 @@ import {
   type CashierCode,
 } from '@/lib/cashierAccounts';
 import { logAudit } from '@/lib/audit';
+import { assertCrnuHolder } from '@/lib/crnu-passation';
 
 const CAISSE_CODES_MAP: Record<string, { code: string; name: string }> = {
   'acc-crnu': { code: 'CRNU', name: 'Caisse CRNU' },
@@ -284,6 +285,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const passationBlock = await assertCrnuHolder(account, req);
+    if (passationBlock) return passationBlock;
+
     const body = await req.json();
     const {
       totalCoupures = 0,
@@ -465,6 +469,8 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: 'Compte introuvable' }, { status: 404 });
       }
       const me = meRes.rows[0];
+      const passationBlock = await assertCrnuHolder(me, req);
+      if (passationBlock) return passationBlock;
       const isBoss = me.role === 'superviseur' || me.role === 'admin';
       const noteVersement = String(body.noteVersement || '').trim().slice(0, 240);
       const id = String(body.id || '').trim();
