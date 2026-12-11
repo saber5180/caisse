@@ -153,6 +153,8 @@ export async function initDatabaseSchema(customUrl?: string) {
     ALTER TABLE caisse_billetterie_history ADD COLUMN IF NOT EXISTS archived_transactions JSONB NOT NULL DEFAULT '[]'::jsonb;
     ALTER TABLE caisse_billetterie_history ADD COLUMN IF NOT EXISTS piece_depense NUMERIC(12, 3) NOT NULL DEFAULT 0;
     ALTER TABLE caisse_billetterie_history ADD COLUMN IF NOT EXISTS note_versement TEXT NOT NULL DEFAULT '';
+    ALTER TABLE caisse_billetterie_history ADD COLUMN IF NOT EXISTS banque_transferee BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE caisse_billetterie_history ADD COLUMN IF NOT EXISTS banque_transferee_at TIMESTAMP WITH TIME ZONE;
 
     CREATE TABLE IF NOT EXISTS caisse_hero_state (
       account_id VARCHAR(64) PRIMARY KEY REFERENCES caisse_accounts(id) ON DELETE CASCADE,

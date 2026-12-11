@@ -68,39 +68,6 @@ async function saveSheet(pool: ReturnType<typeof getPool>, accountId: string, sh
   );
 }
 
-async function saveHistory(
-  pool: ReturnType<typeof getPool>,
-  accountId: string,
-  historyId: string,
-  sheet: any,
-  totals: ReturnType<typeof sheetTotals>,
-  who: string,
-  notes: string
-) {
-  await pool.query(
-    `INSERT INTO caisse_billetterie_history (
-       id, account_id, date_cloture, total_coupures, srf_pieces, srf_moins, ver, piece_depense, note_versement,
-       tt_physique, recette_theorique, ecart_reste, items, archived_transactions, caissier_nom, notes
-     ) VALUES ($1, $2, NOW(), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, '[]'::jsonb, $13, $14)`,
-    [
-      historyId,
-      accountId,
-      totals.totalCoupures,
-      totals.srfPieces,
-      sheet.srfMoins,
-      sheet.ver,
-      sheet.pieceDepense,
-      sheet.noteVersement,
-      totals.ttPhysique,
-      sheet.recetteTheorique,
-      totals.ecartReste,
-      JSON.stringify(sheet.items || []),
-      who,
-      notes,
-    ]
-  );
-}
-
 async function moveOpenDesk(fromId: string, toId: string, fromUrl?: string | null, toUrl?: string | null) {
   const fromPool = poolFor(fromUrl);
   const toPool = poolFor(toUrl);
@@ -136,19 +103,8 @@ async function moveOpenDesk(fromId: string, toId: string, fromUrl?: string | nul
   }
   await fromPool.query('DELETE FROM caisse_transactions WHERE account_id = $1', [fromId]);
 
-  const desk = await fromPool.query('SELECT * FROM caisse_desk_state WHERE account_id = $1', [fromId]);
-  if (desk.rows[0]) {
-    const d = desk.rows[0];
-    await toPool.query(
-      `INSERT INTO caisse_desk_state (account_id, desk_rows, desk_recette, desk_versement, desk_tr_input, selected_driver_id, updated_at)
-       VALUES ($1, $2::jsonb, $3, $4, $5, $6, CURRENT_TIMESTAMP)
-       ON CONFLICT (account_id) DO UPDATE SET
-         desk_rows = EXCLUDED.desk_rows, desk_recette = EXCLUDED.desk_recette, desk_versement = EXCLUDED.desk_versement,
-         desk_tr_input = EXCLUDED.desk_tr_input, selected_driver_id = EXCLUDED.selected_driver_id, updated_at = CURRENT_TIMESTAMP`,
-      [toId, JSON.stringify(d.desk_rows || []), d.desk_recette, d.desk_versement, d.desk_tr_input || '', d.selected_driver_id]
-    );
-    await fromPool.query('DELETE FROM caisse_desk_state WHERE account_id = $1', [fromId]);
-  }
+  await fromPool.query('DELETE FROM caisse_desk_state WHERE account_id = $1', [fromId]);
+  await toPool.query('DELETE FROM caisse_desk_state WHERE account_id = $1', [toId]);
 
   const hero = await fromPool.query('SELECT * FROM caisse_hero_state WHERE account_id = $1', [fromId]);
   if (hero.rows[0]) {
@@ -240,7 +196,6 @@ export async function POST(req: NextRequest) {
       const notes = `Passation — Transfert de caisse ${me.name} → ${target.name} (journée ouverte)`;
       const logId = `pas-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
       await saveSheet(targetPool, account.id, sheet);
-      await saveHistory(targetPool, account.id, `pv-${logId}`, sheet, totals, `${me.name} → ${target.name}`, notes);
       await pool.query(
         `INSERT INTO caisse_passation_log (id, account_id, caisse_code, kind, from_op, to_op, tt_physique, ecart_reste)
          VALUES ($1, $2, $3, 'TRANSFERT', $4, $5, $6, $7)`,
@@ -281,9 +236,7 @@ export async function POST(req: NextRequest) {
         const fromPool = poolFor(fromRes.rows[0]?.custom_db_url);
         await fromPool.query('DELETE FROM caisse_billetterie WHERE account_id = $1', [fromId]);
       }
-      const notes = `Passation — Réception de caisse ${fromName} → ${me.name} (journée ouverte)`;
       const logId = `pas-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-      await saveHistory(targetPool, account.id, `pv-${logId}`, sheet, totals, `${fromName} → ${me.name}`, notes);
       await pool.query(
         `INSERT INTO caisse_passation_log (id, account_id, caisse_code, kind, from_op, to_op, tt_physique, ecart_reste)
          VALUES ($1, $2, $3, 'RECEPTION', $4, $5, $6, $7)`,

@@ -54,19 +54,23 @@ function currentShiftStartMs(now = new Date()): number {
   return start;
 }
 
+function deskCaisseCode(r: any): 'CRNU' | 'CRSF' | 'CRTN' | '' {
+  const raw = r?.raw_data && typeof r.raw_data === 'object' ? r.raw_data : {};
+  const candidates = [raw.operatorCaisse, r.caisse_code, CAISSE_CODES_MAP[r.account_id]?.code];
+  for (const candidate of candidates) {
+    const code = String(candidate || '').toUpperCase();
+    if (code === 'CRNU' || code === 'CRSF' || code === 'CRTN') return code;
+  }
+  return '';
+}
+
 function mapTxnRow(r: any): TransactionRecord {
   const tPayer = parseFloat(r.t_payer) || 0;
   const versement = parseFloat(r.versement) || 0;
   const mtEspece = Math.round((tPayer - versement) * 1000) / 1000;
-  const caisseCode =
-    r.caisse_code ||
-    CAISSE_CODES_MAP[r.account_id]?.code ||
-    (r.username ? r.username.toUpperCase() : 'CAISSE');
-  const operatorUsername = r.raw_data?.operatorUsername || r.username || '';
-  const caisseName =
-    r.caisse_code && ['CRNU', 'CRSF', 'CRTN'].includes(String(r.caisse_code).toUpperCase())
-      ? `Caisse ${String(r.caisse_code).toUpperCase()}`
-      : r.display_name || CAISSE_CODES_MAP[r.account_id]?.name || caisseCode;
+  const caisseCode = deskCaisseCode(r);
+  const operatorUsername = r.raw_data?.operatorUsername || '';
+  const caisseName = caisseCode ? `Caisse ${caisseCode}` : '';
 
   return {
     id: r.id,
@@ -162,7 +166,9 @@ export async function GET() {
       }
     }
 
-    const allTransactions: TransactionRecord[] = Array.from(txnByKey.values()).map(mapTxnRow);
+    const allTransactions: TransactionRecord[] = Array.from(txnByKey.values())
+      .map(mapTxnRow)
+      .filter((t) => t.caisseCode === 'CRNU' || t.caisseCode === 'CRSF' || t.caisseCode === 'CRTN');
 
     // 2. Fetch shared global drivers fleet (stored under GLOBAL_FLEET_ACCOUNT_ID)
     // Le statut vient de la fiche chauffeur (Bascule + encaissement), pas d'une transaction isolée :
@@ -203,14 +209,9 @@ export async function GET() {
     // Transactions for current view:
     // - Supervisor & Admin get all transactions across all caisses
     // - Individual Caisse (CRNU, CRSF, CRTN) gets its own active transactions
-    const sessionCaisse = String(account.caisse_code || '').toUpperCase();
     const transactions = isSupervisorOrAdmin
       ? allTransactions
-      : allTransactions.filter(
-          (t) =>
-            t.accountId === session.id ||
-            (sessionCaisse && String(t.caisseCode || '').toUpperCase() === sessionCaisse)
-        );
+      : allTransactions.filter((t) => t.accountId === session.id);
 
     // 3. Build real-time Caisse Live Summary for CRNU, CRSF, CRTN
     const cashierRows = allCashierRows(cashierAccounts);
@@ -244,6 +245,8 @@ export async function GET() {
                 COALESCE(SUM(ver), 0) AS total_ver
          FROM caisse_billetterie_history
          WHERE account_id = ANY($1::text[])
+           AND COALESCE(notes, '') NOT ILIKE 'Passation%'
+           AND id NOT LIKE 'pv-%'
          GROUP BY account_id`,
         [cashierIds]
       );
@@ -261,6 +264,8 @@ export async function GET() {
                   COALESCE(SUM(ver), 0) AS total_ver
            FROM caisse_billetterie_history
            WHERE account_id = $1
+             AND COALESCE(notes, '') NOT ILIKE 'Passation%'
+             AND id NOT LIKE 'pv-%'
            GROUP BY account_id`,
           [acc.id]
         );
@@ -355,13 +360,15 @@ export async function GET() {
     let deskState = null;
     if (deskRes.rows.length > 0) {
       const d = deskRes.rows[0];
+      const rows = Array.isArray(d.desk_rows) ? d.desk_rows : [];
       deskState = {
-        deskRows: d.desk_rows as DeskRow[],
+        deskRows: rows,
         deskRecette: parseFloat(d.desk_recette) || 0,
         deskVersement: parseFloat(d.desk_versement) || 0,
         deskTrInput: d.desk_tr_input || '',
         selectedDriverId: d.selected_driver_id || null,
       };
+      if (rows.length === 0) deskState = null;
     }
 
     // Bordereaux déjà clôturés depuis 12:30. Minuit ne les retire pas.
@@ -592,8 +599,31 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      const storedRes = await targetPool.query(
+        'SELECT id, raw_data FROM caisse_transactions WHERE account_id = $1',
+        [session.id]
+      );
+      const storedById = new Map<string, Record<string, unknown>>();
+      for (const row of storedRes.rows) {
+        const raw = row.raw_data && typeof row.raw_data === 'object' ? row.raw_data : {};
+        storedById.set(String(row.id), raw);
+      }
+
       for (const t of transactions) {
+        if (t.accountId && t.accountId !== session.id) continue;
         const txnDate = t.date || new Date().toISOString();
+        const incoming = t.rawData && typeof t.rawData === 'object' ? t.rawData : {};
+        const stored = storedById.get(String(t.id)) || {};
+        const keptUser = String(stored.operatorUsername || '').trim();
+        const keptName = String(stored.operatorDisplayName || '').trim();
+        const operatorUsername =
+          keptUser || String(incoming.operatorUsername || t.operatorUsername || '').trim() || session.username;
+        const operatorDisplayName =
+          keptName ||
+          String(incoming.operatorDisplayName || '').trim() ||
+          (keptUser ? keptUser : account.display_name || session.username);
+        const operatorCaisse =
+          String(stored.operatorCaisse || incoming.operatorCaisse || '').trim() || account.caisse_code || '';
         const txnParams = [
           t.id,
           session.id,
@@ -606,10 +636,10 @@ export async function POST(req: NextRequest) {
           t.versement,
             t.status,
             JSON.stringify({
-              ...(t.rawData && typeof t.rawData === 'object' ? t.rawData : {}),
-              operatorUsername: session.username,
-              operatorDisplayName: account.display_name,
-              operatorCaisse: account.caisse_code || '',
+              ...incoming,
+              operatorUsername,
+              operatorDisplayName,
+              operatorCaisse,
             }),
         ];
         const upsertSql = `INSERT INTO caisse_transactions (id, account_id, date, code_chauffeur, nom_chauffeur, recette, t_payer, res_a_payer, versement, status, raw_data)

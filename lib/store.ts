@@ -309,6 +309,11 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
         hasPendingDriverSync = false;
         set({
           passation: json.passation || null,
+          deskRows: DEFAULT_DESK_ROWS.map((row) => ({ ...row })),
+          deskRecette: 0,
+          deskVersement: 0,
+          deskTrInput: '',
+          selectedDriverId: null,
           feedbackMessage: { type: 'success', text: json.message || 'Caisse reçue.' },
         });
         await get().fetchAccountData();
@@ -430,7 +435,10 @@ export const useCaisseStore = create<CaisseStore>()((set, get) => {
               noteVersement: billetterie?.noteVersement ?? '',
               ver: billetterie?.ver ?? 0,
               recettePhysiqueTheorique: billetterie?.recetteTheorique ?? 0,
-              deskRows: deskState?.deskRows || DEFAULT_DESK_ROWS.map((row) => ({ ...row })),
+              deskRows:
+                Array.isArray(deskState?.deskRows) && deskState.deskRows.length > 0
+                  ? deskState.deskRows
+                  : DEFAULT_DESK_ROWS.map((row) => ({ ...row })),
               deskRecette: deskState?.deskRecette ?? 0,
               deskVersement: deskState?.deskVersement ?? 0,
               passation: (() => {

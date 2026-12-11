@@ -118,6 +118,8 @@ export interface BilletterieHistoryEntry {
   notes?: string;
   createdAt?: string;
   isOpenDay?: boolean;
+  banqueTransferee?: boolean;
+  banqueTransfereeAt?: string;
 }
 
 export interface CaisseLiveSummary {

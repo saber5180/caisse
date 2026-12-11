@@ -12,7 +12,13 @@ import {
   type CashierCode,
 } from '@/lib/cashierAccounts';
 import { logAudit } from '@/lib/audit';
-import { assertCrnuHolder } from '@/lib/crnu-passation';
+import { assertCrnuHolder, readHandover } from '@/lib/crnu-passation';
+
+function isPassationHistory(row: { id?: string; notes?: string }) {
+  const id = String(row.id || '');
+  const notes = String(row.notes || '').trim().toLowerCase();
+  return id.startsWith('pv-') || notes.startsWith('passation');
+}
 
 const CAISSE_CODES_MAP: Record<string, { code: string; name: string }> = {
   'acc-crnu': { code: 'CRNU', name: 'Caisse CRNU' },
@@ -65,6 +71,8 @@ function mapHistoryRow(r: any): BilletterieHistoryEntry {
     notes: r.notes || '',
     createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
     isOpenDay: false,
+    banqueTransferee: Boolean(r.banque_transferee),
+    banqueTransfereeAt: r.banque_transferee_at ? new Date(r.banque_transferee_at).toISOString() : undefined,
   };
 }
 
@@ -190,7 +198,9 @@ export async function GET() {
       historyRows = await fetchHistoryFromPool(targetPool, session.id);
     }
 
-    const history: BilletterieHistoryEntry[] = historyRows.map(mapHistoryRow);
+    const history: BilletterieHistoryEntry[] = historyRows
+      .filter((row) => !isPassationHistory(row))
+      .map(mapHistoryRow);
 
     const cashiers = await loadCashierAccounts(mainPool);
     const openTargets: Array<{ accounts: CashierAccountRow[]; code: CashierCode }> = isSupervisorOrAdmin
@@ -218,8 +228,11 @@ export async function GET() {
         })();
 
     for (const { accounts, code } of openTargets) {
+      const handover = await readHandover(code);
+      const holder = accounts.find((acc) => acc.id === handover.holderId) || accounts[0];
+      const holderAccounts = holder ? [holder] : accounts;
       const pools = [isSupervisorOrAdmin ? mainPool : targetPool];
-      for (const acc of accounts) {
+      for (const acc of holderAccounts) {
         if (!isMainPoolUrl(acc.custom_db_url)) {
           pools.push(getPool(acc.custom_db_url || undefined));
         }
@@ -227,7 +240,7 @@ export async function GET() {
       let open: BilletterieHistoryEntry | null = null;
       for (const pool of pools) {
         try {
-          const candidate = await buildOpenDayEntry(pool, accounts, code);
+          const candidate = await buildOpenDayEntry(pool, holderAccounts, code);
           if (candidate && (!open || (candidate.archivedTransactions?.length || 0) > (open.archivedTransactions?.length || 0))) {
             open = candidate;
           }
@@ -456,6 +469,64 @@ async function requireSuperviseur() {
 export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
+    if (body.banqueOnly) {
+      await ensureDefaultAccountsAndSeed();
+      const session = await getSessionUser();
+      if (!session) return NextResponse.json({ error: 'Non authentifié' }, { status: 401 });
+      const mainPool = getPool();
+      const meRes = await mainPool.query(
+        'SELECT id, role, caisse_code FROM caisse_accounts WHERE id = $1',
+        [session.id]
+      );
+      if (meRes.rows.length === 0) {
+        return NextResponse.json({ error: 'Compte introuvable' }, { status: 404 });
+      }
+      const me = meRes.rows[0];
+      const isBoss = me.role === 'superviseur' || me.role === 'admin';
+      const id = String(body.id || '').trim();
+      const accountId = String(body.accountId || '').trim();
+      const banqueTransferee = Boolean(body.banqueTransferee);
+      if (!id || id.startsWith('LIVE-') || id.startsWith('pv-')) {
+        return NextResponse.json({ error: 'Clôture introuvable.' }, { status: 400 });
+      }
+      const ownerRes = await mainPool.query(
+        'SELECT id, caisse_code, custom_db_url FROM caisse_accounts WHERE id = $1',
+        [accountId]
+      );
+      const owner = ownerRes.rows[0];
+      if (!owner) return NextResponse.json({ error: 'Clôture introuvable.' }, { status: 404 });
+      const sameCaisse =
+        String(me.caisse_code || '').toUpperCase() === String(owner.caisse_code || '').toUpperCase();
+      if (!isBoss && session.id !== accountId && !sameCaisse) {
+        return NextResponse.json({ error: 'Modification refusée.' }, { status: 403 });
+      }
+      const ownerPool = owner.custom_db_url ? getPool(owner.custom_db_url) : mainPool;
+      const updated = await mainPool.query(
+        `UPDATE caisse_billetterie_history
+         SET banque_transferee = $1,
+             banque_transferee_at = CASE WHEN $1 THEN CURRENT_TIMESTAMP ELSE NULL END
+         WHERE id = $2 AND account_id = $3`,
+        [banqueTransferee, id, accountId]
+      );
+      if (ownerPool !== mainPool) {
+        await ownerPool.query(
+          `UPDATE caisse_billetterie_history
+           SET banque_transferee = $1,
+               banque_transferee_at = CASE WHEN $1 THEN CURRENT_TIMESTAMP ELSE NULL END
+           WHERE id = $2 AND account_id = $3`,
+          [banqueTransferee, id, accountId]
+        );
+      }
+      if ((updated.rowCount || 0) === 0) {
+        return NextResponse.json({ error: 'Clôture introuvable.' }, { status: 404 });
+      }
+      return NextResponse.json({
+        success: true,
+        banqueTransferee,
+        banqueTransfereeAt: banqueTransferee ? new Date().toISOString() : null,
+      });
+    }
+
     if (body.noteOnly) {
       await ensureDefaultAccountsAndSeed();
       const session = await getSessionUser();

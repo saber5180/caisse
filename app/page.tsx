@@ -24,6 +24,7 @@ import {
   IconAlert,
   IconArrowRight,
   IconBolt,
+  IconBuilding,
   IconCalculator,
   IconCalendar,
   IconCheck,
@@ -41,6 +42,41 @@ import {
   IconSync,
   IconTruck,
 } from '@/components/Icons';
+
+function isRealDayClosure(row: BilletterieHistoryEntry) {
+  if (row.isOpenDay) return false;
+  const id = String(row.id || '');
+  if (id.startsWith('LIVE-') || id.startsWith('pv-') || id.startsWith('EMPTY-')) return false;
+  return !String(row.notes || '').trim().toLowerCase().startsWith('passation');
+}
+
+function rowCaisseCode(row: BilletterieHistoryEntry): 'CRNU' | 'CRSF' | 'CRTN' | '' {
+  const raw = `${row.caisseCode || ''} ${row.caissierNom || ''} ${row.caisseName || ''}`.toUpperCase();
+  if (raw.includes('CRNU')) return 'CRNU';
+  if (raw.includes('CRSF')) return 'CRSF';
+  if (raw.includes('CRTN')) return 'CRTN';
+  return '';
+}
+
+function emptyCaisseRow(code: 'CRNU' | 'CRSF' | 'CRTN'): BilletterieHistoryEntry {
+  return {
+    id: `EMPTY-${code}`,
+    caisseCode: code,
+    caisseName: `Caisse ${code}`,
+    dateCloture: new Date().toISOString(),
+    totalCoupures: 0,
+    srfPieces: 0,
+    srfMoins: 0,
+    pieceDepense: 0,
+    ver: 0,
+    ttPhysique: 0,
+    recetteTheorique: 0,
+    ecartReste: 0,
+    items: [],
+    caissierNom: code,
+    isOpenDay: false,
+  };
+}
 
 function driverInitials(name?: string): string {
   return (name || 'TR')
@@ -249,6 +285,7 @@ export default function DashboardPage() {
   );
   const [closureRows, setClosureRows] = useState<BilletterieHistoryEntry[]>([]);
   const [closureCaisse, setClosureCaisse] = useState<'ALL' | 'CRNU' | 'CRSF' | 'CRTN'>('ALL');
+  const [banqueBusyId, setBanqueBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -499,11 +536,9 @@ export default function DashboardPage() {
       rows: t.rawData?.rows || [],
       date: formatDateTime(t.date),
       caisseName: isSupervisorOrAdmin
-        ? t.caisseName || currentUser?.displayName
+        ? t.caisseName || (t.caisseCode ? `Caisse ${t.caisseCode}` : '')
         : currentUser?.displayName,
-      cashierName: isSupervisorOrAdmin
-        ? t.caisseCode || currentUser?.username
-        : currentUser?.username,
+      cashierName: isSupervisorOrAdmin ? t.caisseCode || '' : currentUser?.username,
     });
   };
 
@@ -532,6 +567,47 @@ export default function DashboardPage() {
         montantBordereau: editMontantBordereau,
       });
       setEditingDriver(null);
+    }
+  };
+
+  const handleDashboardBanque = async (entry: BilletterieHistoryEntry) => {
+    if (!isRealDayClosure(entry)) return;
+    const next = !entry.banqueTransferee;
+    if (
+      next &&
+      !confirm('Transfert banque : la caisse n’aura plus cet argent. Confirmer le versement en banque ?')
+    ) {
+      return;
+    }
+    const key = `${entry.accountId}-${entry.id}`;
+    setBanqueBusyId(key);
+    try {
+      const res = await fetch('/api/caisse/billetterie/history', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          banqueOnly: true,
+          id: entry.id,
+          accountId: entry.accountId,
+          banqueTransferee: next,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(json.error || 'Transfert banque impossible.');
+        return;
+      }
+      setClosureRows((prev) =>
+        prev.map((row) =>
+          row.id === entry.id && row.accountId === entry.accountId
+            ? { ...row, banqueTransferee: next }
+            : row
+        )
+      );
+    } catch {
+      alert('Erreur de connexion.');
+    } finally {
+      setBanqueBusyId(null);
     }
   };
 
@@ -1699,7 +1775,7 @@ export default function DashboardPage() {
                     </h3>
                     <p className="text-[11px] text-slate-400">
                       {isSupervisorOrAdmin
-                        ? 'Journée en cours · CRNU, CRSF et CRTN'
+                        ? 'CRNU, CRSF et CRTN · en cours ou dernière clôture'
                         : `Clôtures jour par jour · ${currentUser?.caisseCode || 'ma caisse'}`}
                     </p>
                   </div>
@@ -1732,26 +1808,48 @@ export default function DashboardPage() {
                   </div>
                 )}
                 {(() => {
-                  const rows = closureRows
-                    .filter((row) => {
-                      if (isSupervisorOrAdmin && !row.isOpenDay) return false;
-                      if (!isSupervisorOrAdmin || closureCaisse === 'ALL') return true;
-                      return String(row.caisseCode || '').toUpperCase() === closureCaisse;
-                    })
-                    .slice(0, 20);
+                  const codes = (['CRNU', 'CRSF', 'CRTN'] as const).filter(
+                    (code) => !isSupervisorOrAdmin || closureCaisse === 'ALL' || closureCaisse === code
+                  );
+                  const rows = isSupervisorOrAdmin
+                    ? codes.map((code) => {
+                        const ofCode = closureRows.filter((row) => rowCaisseCode(row) === code);
+                        const open = ofCode.find((row) => row.isOpenDay);
+                        const closed = ofCode
+                          .filter(isRealDayClosure)
+                          .sort(
+                            (a, b) =>
+                              new Date(b.dateCloture).getTime() - new Date(a.dateCloture).getTime()
+                          )[0];
+                        const openHasWork =
+                          !!open &&
+                          (open.ttPhysique > 0 ||
+                            open.recetteTheorique > 0 ||
+                            (open.archivedTransactions?.length || 0) > 0);
+                        if (openHasWork) return open!;
+                        if (closed) return closed;
+                        return open || emptyCaisseRow(code);
+                      })
+                    : closureRows
+                        .filter((row) => isRealDayClosure(row) || row.isOpenDay)
+                        .slice(0, 20);
                   if (rows.length === 0) {
                     return (
                       <p className="py-8 text-center text-xs font-medium text-slate-400">
-                        {isSupervisorOrAdmin ? 'Aucune journée en cours.' : 'Aucune clôture enregistrée.'}
+                        Aucune clôture enregistrée.
                       </p>
                     );
                   }
                   return (
                     <div className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto border border-slate-200">
                       {rows.map((row) => {
-                        const code = String(row.caisseCode || '').toUpperCase();
+                        const code = rowCaisseCode(row) || String(row.caisseCode || '').toUpperCase();
+                        const transferred = Boolean(row.banqueTransferee);
+                        const canBanque = isRealDayClosure(row);
+                        const cashTt = transferred ? 0 : row.ttPhysique;
+                        const cashEsp = transferred ? 0 : row.totalCoupures;
                         return (
-                          <div key={`${row.accountId}-${row.id}`} className="px-3 py-2.5 text-xs">
+                          <div key={`${row.accountId || 'none'}-${row.id}`} className="px-3 py-2.5 text-xs">
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex min-w-0 items-center gap-2">
                                 <span className="bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
@@ -1760,29 +1858,49 @@ export default function DashboardPage() {
                                 <span className="font-semibold text-slate-900">
                                   {row.isOpenDay
                                     ? 'Journée en cours'
-                                    : new Date(row.dateCloture).toLocaleDateString('fr-FR')}
+                                    : row.id.startsWith('EMPTY-')
+                                      ? 'Aucune clôture'
+                                      : formatDateTime(row.dateCloture)}
                                 </span>
                               </div>
                               <span className="font-mono font-bold text-slate-900">
-                                {formatMoney(row.ttPhysique)} TND
+                                {formatMoney(cashTt)} TND
                               </span>
                             </div>
                             <p className="mt-1 text-[11px] text-slate-500">
-                              Espèces {formatMoney(row.totalCoupures)} · Versements {formatMoney(row.ver)} · Pièce{' '}
+                              Espèces {formatMoney(cashEsp)} · Versements {formatMoney(row.ver)} · Pièce{' '}
                               {formatMoney(row.pieceDepense || 0)}
+                              {transferred ? ' · Versé banque' : ''}
                             </p>
-                            <BanqueNoteField
-                              entry={row}
-                              onSaved={(note) =>
-                                setClosureRows((prev) =>
-                                  prev.map((item) =>
-                                    item.id === row.id && item.accountId === row.accountId
-                                      ? { ...item, noteVersement: note }
-                                      : item
+                            {!row.id.startsWith('EMPTY-') && (
+                              <BanqueNoteField
+                                entry={row}
+                                onSaved={(note) =>
+                                  setClosureRows((prev) =>
+                                    prev.map((item) =>
+                                      item.id === row.id && item.accountId === row.accountId
+                                        ? { ...item, noteVersement: note }
+                                        : item
+                                    )
                                   )
-                                )
-                              }
-                            />
+                                }
+                              />
+                            )}
+                            {canBanque && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDashboardBanque(row)}
+                                disabled={banqueBusyId === `${row.accountId}-${row.id}`}
+                                className={`mt-1.5 inline-flex h-7 items-center gap-1.5 px-2 text-[11px] font-semibold ${
+                                  transferred
+                                    ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                                    : 'border border-slate-200 bg-white text-sky-800'
+                                }`}
+                              >
+                                <IconBuilding className="h-3.5 w-3.5" />
+                                {transferred ? 'Versé banque' : 'Transfert banque'}
+                              </button>
+                            )}
                           </div>
                         );
                       })}

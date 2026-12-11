@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { BilletterieHistoryEntry, CoinBreakdownItem } from '@/types/caisse';
 import { useCaisseStore } from '@/lib/store';
-import { formatMoney } from '@/lib/utils';
+import { formatDateTime, formatMoney } from '@/lib/utils';
 import PageHeader from '@/components/PageHeader';
 import BanqueNoteField from '@/components/BanqueNoteField';
 import {
@@ -21,7 +22,16 @@ import {
   IconTrash,
 } from '@/components/Icons';
 
+function isJourneeCloture(item: BilletterieHistoryEntry) {
+  if (item.isOpenDay) return false;
+  const id = String(item.id || '');
+  if (id.startsWith('LIVE-') || id.startsWith('pv-')) return false;
+  return !String(item.notes || '').trim().toLowerCase().startsWith('passation');
+}
+
 export default function BilletterieHistoriquePage() {
+  const pathname = usePathname();
+  const archiveBanque = pathname?.includes('/banque') ?? false;
   const currentUser = useCaisseStore((state) => state.currentUser);
   const isSuperviseur = currentUser?.role === 'superviseur';
   const isSupervisorOrAdmin =
@@ -43,6 +53,7 @@ export default function BilletterieHistoriquePage() {
   const [editNoteVersement, setEditNoteVersement] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [editSaving, setEditSaving] = useState(false);
+  const [banqueBusyId, setBanqueBusyId] = useState<string | null>(null);
 
   const parseAmount = (raw: string) => {
     const n = parseFloat(raw.replace(/\s/g, '').replace(',', '.'));
@@ -184,6 +195,57 @@ export default function BilletterieHistoriquePage() {
     }
   };
 
+  const handleBanqueTransfer = async (entry: BilletterieHistoryEntry) => {
+    const next = !entry.banqueTransferee;
+    if (
+      next &&
+      !confirm(
+        'Transfert banque : cette clôture passera dans Historique banque et la caisse n’aura plus cet argent. Confirmer ?'
+      )
+    ) {
+      return;
+    }
+    const key = `${entry.accountId}-${entry.id}`;
+    setBanqueBusyId(key);
+    try {
+      const res = await fetch('/api/caisse/billetterie/history', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          banqueOnly: true,
+          id: entry.id,
+          accountId: entry.accountId,
+          banqueTransferee: next,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(json.error || 'Transfert banque impossible.');
+        return;
+      }
+      setHistory((prev) =>
+        prev.map((row) =>
+          row.id === entry.id && row.accountId === entry.accountId
+            ? { ...row, banqueTransferee: next, banqueTransfereeAt: next ? json.banqueTransfereeAt || new Date().toISOString() : undefined }
+            : row
+        )
+      );
+      setSelectedEntry((current) =>
+        current && current.id === entry.id && current.accountId === entry.accountId
+          ? {
+              ...current,
+              banqueTransferee: next,
+              banqueTransfereeAt: next ? json.banqueTransfereeAt || new Date().toISOString() : undefined,
+            }
+          : current
+      );
+    } catch {
+      alert('Erreur de connexion.');
+    } finally {
+      setBanqueBusyId(null);
+    }
+  };
+
   const handleTriggerPrint = (entries: BilletterieHistoryEntry | BilletterieHistoryEntry[]) => {
     const list = Array.isArray(entries) ? entries : [entries];
     if (list.length === 0) return;
@@ -195,9 +257,17 @@ export default function BilletterieHistoriquePage() {
   };
 
   // Calcul des totaux de clôture individuels par caisse (CRNU, CRSF, CRTN) et du montant global (Spécification 5)
+  const dayClosures = useMemo(
+    () =>
+      history.filter(
+        (item) => isJourneeCloture(item) && Boolean(item.banqueTransferee) === archiveBanque
+      ),
+    [history, archiveBanque]
+  );
+
   const totalsByCaisse = useMemo(() => {
     const computeFor = (code: 'CRNU' | 'CRSF' | 'CRTN') => {
-      const entries = history.filter((h) => {
+      const entries = dayClosures.filter((h) => {
         const raw = `${h.caisseCode || ''} ${h.caissierNom || ''} ${h.caisseName || ''}`.toUpperCase();
         return raw.includes(code);
       });
@@ -214,14 +284,14 @@ export default function BilletterieHistoriquePage() {
       CRSF: computeFor('CRSF'),
       CRTN: computeFor('CRTN'),
     };
-  }, [history]);
+  }, [dayClosures]);
 
-  const globalTotalCloture = history.reduce((sum, h) => sum + h.ttPhysique, 0);
-  const globalTotalCoupures = history.reduce((sum, h) => sum + h.totalCoupures, 0);
-  const globalTotalVer = history.reduce((sum, h) => sum + h.ver, 0);
+  const globalTotalCloture = dayClosures.reduce((sum, h) => sum + h.ttPhysique, 0);
+  const globalTotalCoupures = dayClosures.reduce((sum, h) => sum + h.totalCoupures, 0);
+  const globalTotalVer = dayClosures.reduce((sum, h) => sum + h.ver, 0);
 
   const filtered = useMemo(() => {
-    return history.filter((item) => {
+    return dayClosures.filter((item) => {
       const code = (item.caisseCode || item.caissierNom || '').toUpperCase();
       const matchCaisse =
         caisseFilter === 'ALL'
@@ -247,7 +317,7 @@ export default function BilletterieHistoriquePage() {
           idStr.includes(q))
       );
     });
-  }, [history, caisseFilter, search]);
+  }, [dayClosures, caisseFilter, search]);
 
   return (
     <div className="w-full pb-20 sm:pb-8">
@@ -283,7 +353,7 @@ export default function BilletterieHistoriquePage() {
                 Réf: {printEntry.id}
               </span>
               <p className="mt-2 text-xs font-mono font-bold">
-                Date de Clôture : {new Date(printEntry.dateCloture).toLocaleString('fr-FR')}
+                Date de Clôture : {formatDateTime(printEntry.dateCloture)}
               </p>
             </div>
           </div>
@@ -407,19 +477,32 @@ export default function BilletterieHistoriquePage() {
       <div className="print:hidden">
         <PageHeader
           title={
-            isSupervisorOrAdmin
-              ? 'Historique des Clôtures (CRNU · CRSF · CRTN)'
-              : `Historique des Clôtures — ${currentUser?.displayName || 'Ma Caisse'}`
+            archiveBanque
+              ? isSupervisorOrAdmin
+                ? 'Historique banque (CRNU · CRSF · CRTN)'
+                : `Historique banque — ${currentUser?.displayName || 'Ma Caisse'}`
+              : isSupervisorOrAdmin
+                ? 'Clôtures (CRNU · CRSF · CRTN)'
+                : `Clôtures — ${currentUser?.displayName || 'Ma Caisse'}`
           }
           subtitle={
-            isSupervisorOrAdmin
-              ? 'Suivi consolidé par caisse, cumul des journées clôturées et impression des PV A4'
-              : 'Historique de vos clôtures journalières et réimpression des procès-verbaux'
+            archiveBanque
+              ? 'Journées versées en banque après transfert'
+              : isSupervisorOrAdmin
+                ? 'Journée de clôture en temps réel, avant transfert banque'
+                : 'Journée de clôture en temps réel, avant transfert banque'
           }
-          icon={<IconHistory className="h-5 w-5" />}
+          icon={archiveBanque ? <IconBuilding className="h-5 w-5" /> : <IconHistory className="h-5 w-5" />}
           accent="indigo"
           actions={
             <div className="flex w-full items-center gap-2 sm:w-auto">
+              <Link
+                href={archiveBanque ? '/billetterie/historique' : '/billetterie/historique/banque'}
+                className="btn-ghost flex-1 sm:flex-none !py-2 text-xs font-semibold"
+              >
+                {archiveBanque ? <IconHistory className="h-4 w-4 text-slate-500" /> : <IconBuilding className="h-4 w-4 text-slate-500" />}
+                {archiveBanque ? 'Clôtures' : 'Historique banque'}
+              </Link>
               {!isSuperviseur && (
                 <Link
                   href="/billetterie"
@@ -455,15 +538,19 @@ export default function BilletterieHistoriquePage() {
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sky-300 border border-sky-400/25">
-                  Cumul des clôtures
+                  {archiveBanque ? 'Cumul versé en banque' : 'Cumul des clôtures'}
                 </span>
                 <h2 className="mt-2 text-base font-extrabold text-white sm:text-lg">
-                  {isSupervisorOrAdmin
-                    ? 'Montant global clôturé (Toutes caisses)'
-                    : `Montant cumulé des clôtures (${currentUser?.displayName || 'Ma Caisse'})`}
+                  {archiveBanque
+                    ? isSupervisorOrAdmin
+                      ? 'Montant global transféré (Toutes caisses)'
+                      : `Montant transféré en banque (${currentUser?.displayName || 'Ma Caisse'})`
+                    : isSupervisorOrAdmin
+                      ? 'Montant global clôturé (Toutes caisses)'
+                      : `Montant cumulé des clôtures (${currentUser?.displayName || 'Ma Caisse'})`}
                 </h2>
                 <p className="text-xs text-slate-400">
-                  {history.length} clôture{history.length > 1 ? 's' : ''} archivée{history.length > 1 ? 's' : ''}{' '}
+                  {dayClosures.length} {archiveBanque ? (dayClosures.length > 1 ? 'transferts banque' : 'transfert banque') : (dayClosures.length > 1 ? 'clôtures de journée' : 'clôture de journée')}{' '}
                   {isSupervisorOrAdmin ? '(CRNU + CRSF + CRTN)' : ''}
                 </p>
               </div>
@@ -555,7 +642,7 @@ export default function BilletterieHistoriquePage() {
             </div>
           )}
           <span className="self-start whitespace-nowrap rounded bg-slate-100 px-2 py-1 font-mono text-[11px] font-bold text-slate-600 sm:self-center">
-            {filtered.length} clôture{filtered.length > 1 ? 's' : ''}
+            {filtered.length} {archiveBanque ? (filtered.length > 1 ? 'transferts' : 'transfert') : (filtered.length > 1 ? 'clôtures' : 'clôture')}
           </span>
         </div>
 
@@ -601,7 +688,9 @@ export default function BilletterieHistoriquePage() {
                     )}
                     {items.length === 0 ? (
                       <div className="card p-5 text-center text-xs text-slate-400">
-                        Aucun PV pour {groupCode === 'ALL' ? 'cette caisse' : groupCode} — ni clôture, ni mouvement du jour.
+                        {archiveBanque
+                          ? `Aucun transfert banque pour ${groupCode === 'ALL' ? 'cette caisse' : groupCode}.`
+                          : `Aucune clôture de journée pour ${groupCode === 'ALL' ? 'cette caisse' : groupCode}.`}
                       </div>
                     ) : (
                       <div className="card divide-y divide-slate-100 overflow-hidden">
@@ -627,25 +716,17 @@ export default function BilletterieHistoriquePage() {
                                       {code}
                                     </span>
                                     <div className="min-w-0">
+                                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                        Journée de clôture
+                                      </p>
                                       <p className="text-sm font-bold leading-tight text-slate-900">
-                                        {item.isOpenDay ? 'Journée en cours' : new Date(item.dateCloture).toLocaleDateString('fr-FR', {
-                                          weekday: 'short',
-                                          day: '2-digit',
-                                          month: 'short',
-                                          year: 'numeric',
-                                        })}
-                                        <span className="ml-1.5 font-mono text-[11px] font-semibold text-slate-400">
-                                          {new Date(item.dateCloture).toLocaleTimeString('fr-FR', {
-                                            hour: '2-digit',
-                                            minute: '2-digit',
-                                          })}
-                                        </span>
+                                        {item.isOpenDay ? 'Journée en cours' : formatDateTime(item.dateCloture)}
                                       </p>
                                       <p className="truncate text-[11px] text-slate-500">
-                                        {item.isOpenDay ? 'PV provisoire · ' : ''}
-                                        {item.archivedTransactions?.length || 0} reçu
-                                        {(item.archivedTransactions?.length || 0) > 1 ? 's' : ''}
-                                        {item.notes ? ` · ${item.notes}` : ''}
+                                        {item.banqueTransferee
+                                          ? `Transféré banque${item.banqueTransfereeAt ? ` · ${formatDateTime(item.banqueTransfereeAt)}` : ''}`
+                                          : 'En attente de transfert banque'}
+                                        {item.notes?.trim() ? ` · ${item.notes}` : ''}
                                       </p>
                                     </div>
                                   </div>
@@ -732,13 +813,18 @@ export default function BilletterieHistoriquePage() {
                                   </span>
 
                                   <div className="flex flex-1 xl:flex-none items-center gap-1.5">
+                                    {!archiveBanque && (
                                     <button
                                       type="button"
-                                      onClick={() => setSelectedEntry(item)}
-                                      className="btn-ghost h-8 flex-1 text-xs font-semibold sm:flex-none"
+                                      onClick={() => void handleBanqueTransfer(item)}
+                                      disabled={banqueBusyId === `${item.accountId}-${item.id}`}
+                                      className="h-8 flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-2.5 text-xs font-semibold btn-ghost text-sky-800"
+                                      title="Transfert banque — la clôture passe dans Historique banque"
                                     >
-                                      Détail
+                                      <IconBuilding className="h-4 w-4" />
+                                      Transfert banque
                                     </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => handleTriggerPrint(item)}
@@ -868,7 +954,7 @@ export default function BilletterieHistoriquePage() {
                       </h3>
                     </div>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      Clôturé le {new Date(selectedEntry.dateCloture).toLocaleString('fr-FR')} · Réf: {selectedEntry.id}
+                      Journée de clôture {formatDateTime(selectedEntry.dateCloture)} · Réf: {selectedEntry.id}
                     </p>
                   </div>
                   <button

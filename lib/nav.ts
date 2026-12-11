@@ -13,6 +13,7 @@ export type NavItem = {
     | 'receipt'
     | 'sheet'
     | 'history'
+    | 'building'
     | 'user';
 };
 
@@ -21,6 +22,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: '/caisse', label: 'Guichet Caisse', icon: 'calculator', group: 'workspace' },
   { href: '/billetterie', label: 'Billetterie', icon: 'coins', group: 'workspace' },
   { href: '/billetterie/historique', label: 'Clôtures', icon: 'history', group: 'workspace' },
+  { href: '/billetterie/historique/banque', label: 'Historique banque', icon: 'building', group: 'workspace' },
 
   {
     href: '/chauffeurs',
@@ -60,7 +62,8 @@ export const PAGE_TITLES: Record<string, string> = {
   '/': 'Tableau de bord',
   '/caisse': 'Guichet de Caisse',
   '/billetterie': 'Comptage Billetterie',
-  '/billetterie/historique': 'Historique des Clôtures',
+  '/billetterie/historique': 'Clôtures',
+  '/billetterie/historique/banque': 'Historique banque',
   '/chauffeurs': 'Chauffeurs',
   '/programme': 'Programme 12:30',
   '/journal': 'Journal des Transactions',

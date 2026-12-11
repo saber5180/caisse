@@ -17,8 +17,14 @@ import {
   IconReceipt,
   IconSearch,
   IconSync,
+  IconUser,
 } from '@/components/Icons';
 import * as XLSX from 'xlsx';
+
+function operationAuthor(t: CashTransaction) {
+  const raw = t.rawData && typeof t.rawData === 'object' ? t.rawData : {};
+  return String(raw.operatorDisplayName || t.operatorUsername || '').trim();
+}
 
 export default function JournalPage() {
   const currentUser = useCaisseStore((state) => state.currentUser);
@@ -33,7 +39,7 @@ export default function JournalPage() {
   const isSupervisorOrAdmin = isSuperviseur || currentUser?.role === 'admin';
   const canEditJournal = !isSuperviseur;
 
-  const [activeTab, setActiveTab] = useState<'ACTIF' | 'ARCHIVES'>('ACTIF');
+  const [activeTab, setActiveTab] = useState<'ACTIF' | 'ARCHIVES' | 'PASSATIONS'>('ACTIF');
   const [caisseFilter, setCaisseFilter] = useState<'ALL' | 'CRNU' | 'CRSF' | 'CRTN'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [historyClosings, setHistoryClosings] = useState<BilletterieHistoryEntry[]>([]);
@@ -155,6 +161,7 @@ export default function JournalPage() {
   const displayedTransactions = useMemo(() => {
     return rawDisplayed.filter((t) => {
       const code = (t.caisseCode || '').toUpperCase();
+      if (isSupervisorOrAdmin && code !== 'CRNU' && code !== 'CRSF' && code !== 'CRTN') return false;
       const matchCaisse = caisseFilter === 'ALL' ? true : code === caisseFilter;
 
       const q = searchQuery.toLowerCase().trim();
@@ -168,7 +175,7 @@ export default function JournalPage() {
 
       return matchCaisse && matchSearch;
     });
-  }, [rawDisplayed, caisseFilter, searchQuery]);
+  }, [rawDisplayed, caisseFilter, searchQuery, isSupervisorOrAdmin]);
 
   const totalRecette = displayedTransactions.reduce((sum, t) => sum + t.recette, 0);
   const totalPaye = displayedTransactions.reduce((sum, t) => sum + t.tPayer, 0);
@@ -189,18 +196,51 @@ export default function JournalPage() {
       rows: t.rawData?.rows || [],
       date: formatDateTime(t.date),
       caisseName: t.caisseName || currentUser?.displayName,
-      cashierName: t.caisseCode || currentUser?.username,
+      cashierName: t.caisseCode || currentUser?.caisseCode || currentUser?.username,
     });
   };
 
+  const visiblePassations = useMemo(() => {
+    return passationEvents.filter((event) => {
+      const matchCaisse =
+        !isSupervisorOrAdmin || caisseFilter === 'ALL' || event.caisseCode === caisseFilter;
+      const q = searchQuery.toLowerCase().trim();
+      const matchSearch = q
+        ? (event.fromOp || '').toLowerCase().includes(q) ||
+          (event.toOp || '').toLowerCase().includes(q) ||
+          (event.caisseCode || '').toLowerCase().includes(q) ||
+          (event.kind === 'RECEPTION' ? 'réception' : 'transfert').includes(q) ||
+          formatDateTime(event.createdAt).toLowerCase().includes(q)
+        : true;
+      return matchCaisse && matchSearch;
+    });
+  }, [passationEvents, isSupervisorOrAdmin, caisseFilter, searchQuery]);
+
   const handleExport = () => {
+    if (activeTab === 'PASSATIONS') {
+      const data = visiblePassations.map((event) => ({
+        Caisse: event.caisseCode,
+        'Date & Heure': formatDateTime(event.createdAt),
+        Type: event.kind === 'RECEPTION' ? 'Réception' : 'Transfert',
+        De: event.fromOp,
+        Vers: event.toOp,
+        'Total physique (TND)': event.ttPhysique,
+        'Écart (TND)': event.ecartReste,
+      }));
+      const ws = XLSX.utils.json_to_sheet(data);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'PASSATIONS');
+      XLSX.writeFile(wb, `passations_de_caisse_${Date.now()}.xlsx`);
+      return;
+    }
+
     const data = displayedTransactions.map((t) => {
       const mtEsp =
         typeof t.mtEspece === 'number'
           ? t.mtEspece
           : Math.round((t.tPayer - (t.versement || 0)) * 1000) / 1000;
       return {
-        Caisse: t.caisseCode || currentUser?.caisseCode || 'CAISSE',
+        Caisse: t.caisseCode || 'CAISSE',
         'Date & Heure': formatDateTime(t.date),
         'Code Chauffeur (TR)': t.codeChauffeur,
         'Nom Chauffeur': t.nomChauffeur,
@@ -337,7 +377,7 @@ export default function JournalPage() {
             </button>
             <button
               onClick={() => window.print()}
-              disabled={displayedTransactions.length === 0}
+              disabled={activeTab === 'PASSATIONS' ? visiblePassations.length === 0 : displayedTransactions.length === 0}
               className="btn-ghost flex-1 sm:flex-none justify-center !py-2 text-xs font-semibold"
             >
               <IconPrinter className="h-4 w-4 text-sky-600" />
@@ -345,7 +385,7 @@ export default function JournalPage() {
             </button>
             <button
               onClick={handleExport}
-              disabled={displayedTransactions.length === 0}
+              disabled={activeTab === 'PASSATIONS' ? visiblePassations.length === 0 : displayedTransactions.length === 0}
               className="btn-primary flex-1 sm:flex-none justify-center !py-2 text-xs font-bold"
             >
               <IconDownload className="h-4 w-4" />
@@ -389,6 +429,24 @@ export default function JournalPage() {
               {allArchivedTransactions.length}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('PASSATIONS')}
+            className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-all ${
+              activeTab === 'PASSATIONS'
+                ? 'bg-slate-900 text-white shadow-2xs'
+                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            <IconUser className="h-4 w-4" />
+            <span>Passations de caisse</span>
+            <span className={`ml-0.5 rounded px-1.5 py-0.5 text-[10px] font-mono ${
+              activeTab === 'PASSATIONS' ? 'bg-white/20 text-white' : 'bg-sky-100 text-sky-700'
+            }`}>
+              {passationEvents.length}
+            </span>
+          </button>
         </div>
 
         {/* Filtre par Caisse */}
@@ -420,7 +478,11 @@ export default function JournalPage() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Rechercher par nom de chauffeur, code TR, caisse, référence ou heure..."
+            placeholder={
+              activeTab === 'PASSATIONS'
+                ? 'Rechercher par caisse, opérateur ou date...'
+                : 'Rechercher par nom de chauffeur, code TR, caisse, référence ou heure...'
+            }
             className="input !h-9 !min-h-9 !pl-10 text-xs font-medium w-full"
           />
         </div>
@@ -447,47 +509,8 @@ export default function JournalPage() {
         )}
       </div>
 
-      {activeTab === 'ACTIF' &&
-        passationEvents.some(
-          (event) => !isSupervisorOrAdmin || caisseFilter === 'ALL' || event.caisseCode === caisseFilter
-        ) && (
-          <div className="card mb-4 overflow-hidden">
-            <div className="card-header bg-slate-50/70">
-              <h2 className="card-title text-sm">Passations de caisse</h2>
-              <span className="badge-emerald font-semibold text-[11px]">
-                {passationEvents.length} relève{passationEvents.length > 1 ? 's' : ''}
-              </span>
-            </div>
-            <ul className="divide-y divide-slate-100">
-              {passationEvents
-                .filter(
-                  (event) => !isSupervisorOrAdmin || caisseFilter === 'ALL' || event.caisseCode === caisseFilter
-                )
-                .map((event) => (
-                <li key={event.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-slate-900">
-                      {event.caisseCode ? `${event.caisseCode} · ` : ''}
-                      {event.kind === 'RECEPTION' ? 'Réception' : 'Transfert'} · {event.fromOp} → {event.toOp}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-500">{formatDateTime(event.createdAt)}</p>
-                  </div>
-                  <div className="text-right text-xs">
-                    <p className="font-semibold text-slate-700">
-                      Total physique (TT){' '}
-                      <span className="font-mono font-bold text-slate-900">{formatMoney(event.ttPhysique)} TND</span>
-                    </p>
-                    <p className="mt-0.5 font-semibold text-slate-500">
-                      Écart{' '}
-                      <span className="font-mono font-bold text-slate-800">{formatMoney(event.ecartReste)} TND</span>
-                    </p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
+      {activeTab !== 'PASSATIONS' && (
+      <>
       {/* Résumé Financier (4 cartes) */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 mb-4">
         <div className="rounded-xl bg-slate-900 p-4 text-white shadow-2xs">
@@ -588,7 +611,7 @@ export default function JournalPage() {
                   typeof t.mtEspece === 'number'
                     ? t.mtEspece
                     : Math.round((t.tPayer - (t.versement || 0)) * 1000) / 1000;
-                const code = t.caisseCode || currentUser?.caisseCode || 'CAISSE';
+                const code = t.caisseCode || 'CAISSE';
                 return (
                   <div
                     key={`${t.accountId || ''}-${t.id}`}
@@ -643,7 +666,7 @@ export default function JournalPage() {
                     <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-xs">
                       <span className="text-slate-500">
                         {formatDateTime(t.date)}
-                        {t.operatorUsername ? ` · @${t.operatorUsername}` : ''}
+                        {operationAuthor(t) ? ` · ${operationAuthor(t)}` : ''}
                       </span>
 
                       <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 px-2.5 py-1.5 border border-slate-200/70 sm:bg-transparent sm:border-0 sm:p-0">
@@ -697,7 +720,7 @@ export default function JournalPage() {
                       typeof t.mtEspece === 'number'
                         ? t.mtEspece
                         : Math.round((t.tPayer - (t.versement || 0)) * 1000) / 1000;
-                    const code = t.caisseCode || currentUser?.caisseCode || 'CAISSE';
+                    const code = t.caisseCode || 'CAISSE';
                     return (
                       <tr
                         key={`${t.accountId || ''}-${t.id}`}
@@ -716,9 +739,9 @@ export default function JournalPage() {
                           >
                             {code}
                           </span>
-                          {t.operatorUsername && (
+                          {operationAuthor(t) && (
                             <span className="mt-0.5 block text-[10px] font-semibold text-slate-500">
-                              @{t.operatorUsername}
+                              {operationAuthor(t)}
                             </span>
                           )}
                         </td>
@@ -791,6 +814,129 @@ export default function JournalPage() {
           </>
         )}
       </div>
+      </>
+      )}
+
+      {activeTab === 'PASSATIONS' && (
+        <div className="card overflow-hidden">
+          <div className="card-header bg-slate-50/70">
+            <h2 className="card-title text-sm">
+              Passations de caisse ({visiblePassations.length} relève{visiblePassations.length > 1 ? 's' : ''})
+            </h2>
+            <span className="badge-emerald font-semibold text-[11px]">
+              {isSupervisorOrAdmin
+                ? caisseFilter === 'ALL'
+                  ? 'CRNU · CRSF · CRTN'
+                  : `Caisse ${caisseFilter}`
+                : currentUser?.displayName || 'Session Active'}
+            </span>
+          </div>
+
+          {visiblePassations.length === 0 ? (
+            <EmptyState
+              icon={<IconUser className="h-6 w-6" />}
+              title="Aucune passation de caisse"
+              description="Les transferts et réceptions de caisse apparaissent ici, à part du journal du jour."
+            />
+          ) : (
+            <>
+              <div className="divide-y divide-slate-100 xl:hidden">
+                {visiblePassations.map((event) => {
+                  const code = event.caisseCode || 'CAISSE';
+                  return (
+                    <div key={event.id} className="p-3.5 sm:px-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={`shrink-0 rounded px-2 py-0.5 font-mono text-[10px] font-bold text-white ${
+                              code === 'CRNU'
+                                ? 'bg-sky-600'
+                                : code === 'CRSF'
+                                ? 'bg-emerald-600'
+                                : code === 'CRTN'
+                                ? 'bg-indigo-600'
+                                : 'bg-slate-800'
+                            }`}
+                          >
+                            {code}
+                          </span>
+                          <p className="truncate text-sm font-bold text-slate-900">
+                            {event.kind === 'RECEPTION' ? 'Réception' : 'Transfert'} · {event.fromOp} → {event.toOp}
+                          </p>
+                        </div>
+                        <span className="text-xs text-slate-500">{formatDateTime(event.createdAt)}</span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                        <span className="text-slate-500">
+                          Total physique :{' '}
+                          <strong className="num text-slate-900">{formatMoney(event.ttPhysique)} TND</strong>
+                        </span>
+                        <span className="text-slate-500">
+                          Écart : <strong className="num text-slate-800">{formatMoney(event.ecartReste)} TND</strong>
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="table-wrap hidden xl:block">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th className="w-24">Caisse</th>
+                      <th className="w-44">Date &amp; Heure</th>
+                      <th className="w-28">Type</th>
+                      <th>De</th>
+                      <th>Vers</th>
+                      <th className="!text-right">Total physique</th>
+                      <th className="!text-right">Écart</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visiblePassations.map((event) => {
+                      const code = event.caisseCode || 'CAISSE';
+                      return (
+                        <tr key={event.id}>
+                          <td>
+                            <span
+                              className={`inline-flex rounded px-2 py-0.5 font-mono text-xs font-bold text-white ${
+                                code === 'CRNU'
+                                  ? 'bg-sky-600'
+                                  : code === 'CRSF'
+                                  ? 'bg-emerald-600'
+                                  : code === 'CRTN'
+                                  ? 'bg-indigo-600'
+                                  : 'bg-slate-800'
+                              }`}
+                            >
+                              {code}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap text-xs text-slate-500">
+                            {formatDateTime(event.createdAt)}
+                          </td>
+                          <td className="text-sm font-semibold text-slate-800">
+                            {event.kind === 'RECEPTION' ? 'Réception' : 'Transfert'}
+                          </td>
+                          <td className="font-semibold text-slate-900">{event.fromOp}</td>
+                          <td className="font-semibold text-slate-900">{event.toOp}</td>
+                          <td className="num text-right font-extrabold text-slate-900">
+                            {formatMoney(event.ttPhysique)} TND
+                          </td>
+                          <td className="num text-right font-bold text-slate-700">
+                            {formatMoney(event.ecartReste)} TND
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </>
   );
 }
